@@ -1,9 +1,9 @@
 import type { Metadata } from 'next'
 import { Dashboard } from '@/components/admin/dashboard'
-import { LoginForm } from '@/components/admin/login-form'
 import { adminTabSchema } from '@/lib/schemas'
 import { getAdmin } from '@/server/auth'
 import { getAdminData } from '@/server/queries'
+import { LoginForm } from '@/components/admin/login-form'
 
 export const metadata: Metadata = { title: 'Admin', robots: { index: false, follow: false } }
 export const dynamic = 'force-dynamic'
