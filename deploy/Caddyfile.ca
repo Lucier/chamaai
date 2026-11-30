@@ -1,0 +1,17 @@
+# Página para baixar a CA local no celular (serviço `ca` do docker-compose, ligado só durante a instalação).
+# É HTTP puro de propósito: o celular precisa baixar a CA ANTES de confiar no HTTPS. Por isso a impressão digital
+# mostrada na página NÃO basta: confira com a do terminal (veja deploy/ca-page.html).
+# /srv/web contém apenas ca.crt e index.html — a chave privada da CA e a do servidor nunca ficam aqui.
+{
+	admin off
+	auto_https off
+}
+
+:8080 {
+	root * /srv/web
+	@ca path /ca.crt
+	header @ca Content-Type application/x-x509-ca-cert
+	header @ca Content-Disposition `attachment; filename="chama-ai-ca.crt"`
+	header Cache-Control "no-store"
+	file_server
+}

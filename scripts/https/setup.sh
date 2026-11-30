@@ -8,7 +8,7 @@
 #  Gera em ./certs (ignorado pelo git e pelo docker):
 #    certs/ca/        a CA local — ca.key é PRIVADA e nunca vai para o container
 #    certs/tls/       server.crt + server.key — montados no proxy (Caddy)
-#    certs/web/       ca.crt + página de instalação — servidos em http://<ip>:8080
+#    certs/web/       ca.crt + página de instalação — servidos em http://<ip>:8080 SÓ enquanto o serviço `ca` estiver ligado
 #
 #  A CA é criada UMA vez: instale o ca.crt no celular uma única vez. O certificado do servidor
 #  é refeito a cada execução (use quando o IP da máquina mudar, ou perto de vencer — vale 365 dias),
@@ -128,5 +128,9 @@ echo "  impressão digital (SHA-256) da CA: $fp"
 echo
 echo "Próximos passos:"
 echo "  1. docker compose --profile https up -d            (ou COMPOSE_PROFILES=https no .env)"
-echo "  2. No celular (mesmo Wi-Fi), abra e instale o certificado:  http://${detected[0]:-<ip-da-máquina>}:$CA_PORT"
-echo "  3. Depois abra o app em:                                      https://${detected[0]:-<ip-da-máquina>}:$HTTPS_PORT"
+echo "  2. Só para instalar a CA num celular novo — ligue a página, instale e desligue (ela é http puro):"
+echo "       docker compose up -d ca"
+echo "       no celular (mesmo Wi-Fi): http://${detected[0]:-<ip-da-máquina>}:$CA_PORT"
+echo "       CONFIRA que a impressão digital mostrada lá é IGUAL a esta: $fp"
+echo "       docker compose stop ca"
+echo "  3. Depois abra o app em:  https://${detected[0]:-<ip-da-máquina>}:$HTTPS_PORT"

@@ -2,6 +2,7 @@ import 'server-only'
 import type { ProviderData } from '@/lib/schemas'
 import type { ProviderStatus } from '@/lib/constants'
 import { PG_UNIQUE_VIOLATION, query, queryOne } from './db'
+import { getEnv } from './env'
 import { removePhotos } from './uploads'
 
 export async function insertProvider(id: string, data: ProviderData, photoKeys: string[]): Promise<void> {
@@ -72,7 +73,24 @@ export type NewQuote = {
   details: string
 }
 
+let lastQuotePurge = 0
+
+/**
+ * Apaga os pedidos de orçamento mais velhos que QUOTE_RETENTION_DAYS (0 = não apaga). Não há cron no app: roda de carona
+ * em quem grava um pedido e em quem abre o painel, no máximo uma vez por hora. Devolve quantos apagou.
+ */
+export async function purgeOldQuotes(now = Date.now()): Promise<number> {
+  const days = getEnv().QUOTE_RETENTION_DAYS
+  if (days <= 0 || now - lastQuotePurge < 3_600_000) return 0
+  lastQuotePurge = now
+  const rows = await query(`delete from quotes where created_at < now() - make_interval(days => $1) returning id`, [
+    days,
+  ])
+  return rows.length
+}
+
 export async function insertQuote(q: NewQuote): Promise<boolean> {
+  await purgeOldQuotes().catch((err) => console.warn('[quotes] não limpou pedidos antigos', err))
   const row = await queryOne(
     `insert into quotes (provider_id, client_name, client_phone, neighborhood, preferred_when, details)
      select p.id, $2, $3, $4, $5, $6 from providers p where p.id = $1 and p.status = 'approved'

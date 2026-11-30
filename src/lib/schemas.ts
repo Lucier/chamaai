@@ -149,6 +149,24 @@ export const adminCredentialsSchema = z
     }
   })
 
+/** Troca de senha pelo painel. A regra "não conter o e-mail" é conferida na action, que conhece o e-mail do admin. */
+export const changePasswordSchema = z
+  .object({
+    current: z
+      .string()
+      .min(1, 'Informe a senha atual.')
+      .refine((v) => byteLength(v) <= BCRYPT_MAX_BYTES, 'Senha atual incorreta.'),
+    next: adminPasswordSchema,
+    confirm: z.string(),
+  })
+  .superRefine(({ current, next, confirm }, ctx) => {
+    if (next !== confirm) ctx.addIssue({ code: 'custom', path: ['confirm'], message: 'As senhas não conferem.' })
+    if (next === current) {
+      ctx.addIssue({ code: 'custom', path: ['next'], message: 'A nova senha precisa ser diferente da atual.' })
+    }
+  })
+export type ChangePasswordInput = z.input<typeof changePasswordSchema>
+
 /* ---------------- Ações do admin ---------------- */
 
 export const statusChangeSchema = z.object({

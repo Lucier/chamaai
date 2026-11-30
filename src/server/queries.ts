@@ -5,6 +5,7 @@ import type { AdminReview, ProviderWithRating, Quote, Review } from '@/lib/types
 import type { ProviderStatus } from '@/lib/constants'
 import { requireAdmin } from './auth'
 import { query, queryOne } from './db'
+import { getEnv } from './env'
 import { photoUrl } from './uploads'
 
 /* ---------------- Prestadores ---------------- */
@@ -111,6 +112,12 @@ export async function getProvider(id: string): Promise<ProviderWithRating | null
   return row ? mapProvider(row) : null
 }
 
+/** Só o status (ou null se não existe): usado para decidir se uma foto pode ser vista por qualquer um. */
+export async function getProviderStatus(id: string): Promise<ProviderStatus | null> {
+  const row = await queryOne<{ status: ProviderStatus }>('select status from providers where id = $1', [id])
+  return row?.status ?? null
+}
+
 /** Sugestões de cidade para o campo do cadastro (datalist). */
 export async function getCitySuggestions(includeAllStatuses: boolean): Promise<string[]> {
   const filter = includeAllStatuses ? '' : "where status = 'approved'"
@@ -159,6 +166,8 @@ export async function getAdminData(): Promise<{
   providers: ProviderWithRating[]
   reviews: AdminReview[]
   quotes: Quote[]
+  /** Dias até um pedido de orçamento ser apagado sozinho (0 = nunca). */
+  quoteRetentionDays: number
 }> {
   await requireAdmin() // defesa em profundidade: não confia só na checagem da página
   const [providers, reviews, quotes] = await Promise.all([
@@ -186,6 +195,7 @@ export async function getAdminData(): Promise<{
     ),
   ])
   return {
+    quoteRetentionDays: getEnv().QUOTE_RETENTION_DAYS,
     providers: providers.map(mapProvider),
     reviews: reviews.map((r) => ({ ...mapReview(r), providerName: r.provider_name ?? '(removido)' })),
     quotes: quotes.map((q) => ({
