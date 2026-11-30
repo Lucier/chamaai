@@ -1,7 +1,8 @@
 import type { Metadata } from 'next'
 import { Dashboard } from '@/components/admin/dashboard'
+import { EmptyState } from '@/components/ui/card'
 import { adminTabSchema } from '@/lib/schemas'
-import { getAdmin } from '@/server/auth'
+import { getAdmin, isSecureConnection } from '@/server/auth'
 import { getAdminData } from '@/server/queries'
 import { LoginForm } from '@/components/admin/login-form'
 
@@ -12,7 +13,16 @@ type Props = { searchParams: Promise<Record<string, string | string[] | undefine
 
 export default async function AdminPage({ searchParams }: Props) {
   // Sem sessão: mostra o login na própria URL /admin (e nenhum dado do painel é consultado).
-  if (!(await getAdmin())) return <LoginForm />
+  // Por http fora do localhost nem o formulário aparece: a senha seguiria em texto puro pela rede.
+  if (!(await getAdmin())) {
+    if (await isSecureConnection()) return <LoginForm />
+    return (
+      <EmptyState icon="🔒" title="Use uma conexão segura (HTTPS)" className="mx-auto mt-6 max-w-[520px]">
+        Por segurança, o login do admin só é oferecido por HTTPS ou em localhost. Abra o site pelo endereço https://…
+        (ou, se ele já é https e você vê isto, o proxy precisa enviar o cabeçalho X-Forwarded-Proto).
+      </EmptyState>
+    )
+  }
   const tab = adminTabSchema.parse((await searchParams).aba)
   return <Dashboard tab={tab} data={await getAdminData()} />
 }

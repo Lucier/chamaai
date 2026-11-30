@@ -24,9 +24,12 @@ services:
     build:
       context: .
       target: builder
-    command: sh -c "npm run db:migrate && npm run admin:create"
+    command: sh -c "npm run db:migrate && npm run db:app-role && npm run admin:create"
     environment:
+      # Aqui (e só aqui) o superusuário: ele cria as tabelas e o usuário restrito que o `app` usa.
       DATABASE_URL: postgres://${POSTGRES_USER:-chamaai}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-chamaai}
+      APP_DB_USER: ${APP_DB_USER:-chamaai_app}
+      APP_DB_PASSWORD: "${APP_DB_PASSWORD:?defina APP_DB_PASSWORD no .env - gere com openssl rand -hex 24}"
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     depends_on:
@@ -40,15 +43,20 @@ services:
       target: runner
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-chamaai}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-chamaai}
+      # Usuário restrito (sem DDL, sem superusuário), criado pelo `migrate`. Nunca o POSTGRES_USER.
+      DATABASE_URL: postgres://${APP_DB_USER:-chamaai_app}:${APP_DB_PASSWORD:?defina APP_DB_PASSWORD no .env - gere com openssl rand -hex 24}@db:5432/${POSTGRES_DB:-chamaai}
       UPLOAD_DIR: /data/uploads
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       SESSION_TTL_DAYS: ${SESSION_TTL_DAYS:-7}
+      # Quantos proxies ficam na frente do app (o Caddy do perfil "https" = 1). Define de onde se lê o IP do cliente.
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
       JWT_SECRET: "${JWT_SECRET:?defina JWT_SECRET no .env - gere com openssl rand -base64 48}"
     volumes:
       - uploads:/data/uploads
     ports:
-      - "${APP_PORT:-3000}:3000"
+      # Só no próprio computador. Exposto à rede (APP_BIND=0.0.0.0) o login do admin passaria em http puro e o IP do
+      # cliente (X-Forwarded-For) poderia ser forjado para driblar os limites. Para a rede, use o proxy HTTPS (8443).
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-3000}:3000"
     depends_on:
       migrate:
         condition: service_completed_successfully

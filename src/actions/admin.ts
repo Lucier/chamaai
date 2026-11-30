@@ -4,24 +4,30 @@ import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { firstErrors, idSchema, loginSchema } from '@/lib/schemas'
 import type { ActionResult } from '@/lib/types'
-import { getAdmin, loginAdmin, logoutAdmin } from '@/server/auth'
+import { getAdmin, isSecureConnection, loginAdmin, logoutAdmin } from '@/server/auth'
 import * as db from '@/server/mutations'
 import { clientIp, rateLimit, TOO_MANY } from '@/server/rate-limit'
 
 const EXPIRED = 'Sua sessão expirou. Entre de novo para continuar.'
 const NOT_FOUND = 'Registro não encontrado (talvez já tenha sido removido).'
+const INSECURE_LOGIN = 'Por segurança, o login do admin só funciona por HTTPS (ou em localhost).'
 
 /* ---------------- Sessão ---------------- */
 
 export async function login(input: unknown): Promise<ActionResult> {
+  // A página já nem mostra o formulário nesse caso; isto cobre quem chama a action direto.
+  if (!(await isSecureConnection())) return { ok: false, message: INSECURE_LOGIN }
+
   const parsed = loginSchema.safeParse(input)
   if (!parsed.success) {
     return { ok: false, message: 'Confira os campos.', fieldErrors: firstErrors(parsed.error) }
   }
-  // 10 tentativas / 15 min por IP e 5 por e-mail (em memória); a conta ainda trava no banco após 5 erros seguidos.
+  // 10 tentativas / 15 min por IP e 5 por e-mail+IP (em memória); a conta ainda trava no banco após 5 erros seguidos.
+  // O limite por e-mail é POR IP de propósito: um limite global por e-mail deixaria qualquer um trancar o admin.
+  const ip = await clientIp()
   if (
-    !rateLimit(`login-ip:${await clientIp()}`, 10, 15 * 60_000) ||
-    !rateLimit(`login-email:${parsed.data.email}`, 5, 15 * 60_000)
+    !rateLimit(`login-ip:${ip}`, 10, 15 * 60_000) ||
+    !rateLimit(`login-email-ip:${ip}:${parsed.data.email}`, 5, 15 * 60_000)
   ) {
     return { ok: false, message: TOO_MANY }
   }
