@@ -1,10 +1,14 @@
 import { randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
-import bcrypt from 'bcryptjs'
+import bcrypt from 'bcrypt'
 
 /*
  * Senhas NUNCA são criptografadas (isso seria reversível): guardamos só um hash
  * bcrypt, lento de propósito e com sal próprio embutido no resultado.
+ *
+ * Usamos o pacote NATIVO `bcrypt` (não o `bcryptjs`): ele calcula o hash na thread pool do libuv. O `bcryptjs`
+ * roda em JavaScript na MESMA thread que atende as requisições, então uma enxurrada de tentativas de login
+ * (mesmo com senha errada: o hash é calculado igual) travaria o site inteiro. O formato do hash é o mesmo.
  *
  * Formato: $2b$<custo>$<sal+hash>. O custo 12 (~250 ms) segura força bruta offline
  * sem pesar no login de um admin. Subir o custo aqui faz needsRehash() devolver true

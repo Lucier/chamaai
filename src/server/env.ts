@@ -9,6 +9,11 @@ const envSchema = z.object({
     .default('false')
     .transform((v) => v === 'true'),
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(7),
+  /**
+   * Quantos proxies de confiança ficam entre o cliente e o app (o Caddy do compose = 1). Define de qual ponto de
+   * X-Forwarded-For se lê o IP do cliente nos limitadores. 0 = sem proxy: os cabeçalhos são ignorados.
+   */
+  TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
 })
 
 export type Env = Omit<z.infer<typeof envSchema>, 'UPLOAD_DIR'> & { UPLOAD_DIR: string }

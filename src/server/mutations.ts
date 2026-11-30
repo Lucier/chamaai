@@ -28,8 +28,23 @@ export async function deleteProvider(id: string): Promise<boolean> {
 
 export type NewReview = { providerId: string; author: string; stars: number; comment: string | null; deviceId: string }
 
-/** "approved" = prestador aprovado; "duplicate" = esse aparelho já avaliou; "unavailable" = prestador inexistente/não aprovado. */
-export async function insertReview(r: NewReview): Promise<'created' | 'duplicate' | 'unavailable'> {
+/**
+ * Teto de avaliações novas por prestador na última hora, de qualquer origem. O "uma por aparelho" se apoia num
+ * cookie que o cliente apaga quando quer, então uma campanha de avaliações falsas (a favor ou contra) não passa
+ * por ele; este teto limita o estrago, e o admin ainda pode apagar o que passar.
+ */
+export const MAX_REVIEWS_PER_PROVIDER_HOUR = 5
+
+/**
+ * "created" = publicada; "duplicate" = esse aparelho já avaliou; "unavailable" = prestador inexistente/não aprovado;
+ * "busy" = o prestador já recebeu avaliações demais na última hora.
+ */
+export async function insertReview(r: NewReview): Promise<'created' | 'duplicate' | 'unavailable' | 'busy'> {
+  const recent = await queryOne<{ n: number }>(
+    `select count(*)::int as n from reviews where provider_id = $1 and created_at > now() - interval '1 hour'`,
+    [r.providerId],
+  )
+  if ((recent?.n ?? 0) >= MAX_REVIEWS_PER_PROVIDER_HOUR) return 'busy'
   try {
     const row = await queryOne(
       `insert into reviews (provider_id, author, stars, comment, device_id)

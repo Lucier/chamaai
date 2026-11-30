@@ -21,11 +21,12 @@ Conversão do protótipo `chama-ai.html` (HTML único + Supabase) para uma aplic
 
 ```bash
 cp .env.example .env        # ajuste POSTGRES_PASSWORD, ADMIN_EMAIL, ADMIN_PASSWORD e gere o JWT_SECRET (openssl rand -base64 48)
+                            # e o APP_DB_PASSWORD (openssl rand -hex 24)
 docker compose up -d --build
 ```
 
-Sobe nesta ordem: `db` (Postgres) → `migrate` (aplica as migrações e cria/atualiza o admin, depois termina) → `app`
-em <http://localhost:3000>. Dados ficam nos volumes `pgdata` (banco) e `uploads` (fotos) e sobrevivem a `docker compose down`
+Sobe nesta ordem: `db` (Postgres) → `migrate` (aplica as migrações, cria o usuário restrito do app e cria/atualiza o admin, depois termina) → `app`
+em <http://localhost:3000> (a porta 3000 só é publicada no próprio computador; para a rede, use o HTTPS local abaixo). Dados ficam nos volumes `pgdata` (banco) e `uploads` (fotos) e sobrevivem a `docker compose down`
 (só `down -v` apaga).
 
 Dados de exemplo (os mesmos 11 prestadores do protótipo), opcional e **só para teste**:
@@ -56,6 +57,9 @@ Criar outro admin: `npm run admin:create -- ana@exemplo.com "uma-senha-forte"`.
 | `DATABASE_URL`      | —             | Conexão Postgres (o compose monta sozinho para o container `app`)     |
 | `UPLOAD_DIR`        | `./uploads`   | Pasta das fotos (`/data/uploads`, um volume, no Docker)               |
 | `COOKIE_SECURE`     | `false`       | **Use `true` em produção com HTTPS**, senão o login não é "secure"    |
+| `APP_DB_USER` / `APP_DB_PASSWORD` | `chamaai_app` / — | Usuário do banco que o **app** usa, sem poder de superusuário nem DDL (veja "Banco de dados"). A senha é obrigatória no compose: ≥ 16 caracteres entre letras, dígitos e `. _ ~ -` (ela vai numa URL). Gere com `openssl rand -hex 24` |
+| `TRUSTED_PROXY_HOPS` | `1`          | Quantos proxies de confiança ficam entre o cliente e o app (o Caddy do perfil `https` = 1; sem proxy = 0). Define de onde se lê o IP nos limites de tentativas |
+| `APP_BIND`          | `127.0.0.1`   | Onde a porta do app é publicada. `0.0.0.0` abre para a rede em http puro (veja "Login do admin") |
 | `SESSION_TTL_DAYS`  | `7`           | Duração da sessão do admin (validade do JWT)                          |
 | `JWT_SECRET`        | —             | **Obrigatória** (≥ 32 caracteres) para o app. Assina o JWT do admin. Gere com `openssl rand -base64 48`; trocar desloga todos os admins. Não é usada por `migrate`/`seed` |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | —| Admin criado pelo `migrate`/`admin:create` (senha nova: ≥ 10 caracteres, até 72 bytes, com letras e números, sem conter o e-mail). O `.env` é a fonte da verdade: com a mesma senha rodar de novo não muda nada; com outra, redefine a senha e **encerra todas as sessões** |
@@ -88,7 +92,7 @@ O Chama Aí pode ser instalado na tela inicial do celular ou como app no desktop
 
 - **Ícone na barra de endereços**: é do navegador (Chrome/Edge no desktop). Ele aparece sozinho quando o app cumpre os critérios acima. No Chrome do
   Android a instalação fica no menu ⋮ → *Instalar app*; por isso o app também tem o próprio botão.
-- **Botão no celular sem HTTPS**: ele aparece mesmo em `http://192.168.x.x:3000`, mas sem HTTPS o navegador só consegue criar um **atalho** na tela inicial
+- **Botão no celular sem HTTPS**: ele aparece mesmo em `http://192.168.x.x:3000` (exige `APP_BIND=0.0.0.0`), mas sem HTTPS o navegador só consegue criar um **atalho** na tela inicial
   (abre dentro do navegador); a instalação como app de verdade e o modo offline exigem HTTPS. No desktop o botão só aparece quando o navegador oferece instalar.
 - **Precisa de HTTPS** (ou `localhost`) para instalar de verdade. Abrir pelo IP da rede, como `http://192.168.x.x:3000`, **não** instala nem registra o service worker.
   Para o celular, use o HTTPS local da seção abaixo.
@@ -112,7 +116,7 @@ docker compose up -d
 | --- | --- |
 | `https://<ip>:8443` | o app por HTTPS (HTTP/2) — é este que permite **instalar** |
 | `http://<ip>:8080` | página para **baixar e instalar a CA** no celular (só serve `ca.crt` e a página) |
-| `http://<ip>:3000` | o app sem HTTPS, como antes |
+| `http://localhost:3000` | o app sem HTTPS, só no próprio computador (a porta não é publicada na rede; `APP_BIND=0.0.0.0` a abre, mas aí o login do admin é recusado) |
 
 **No celular** (mesmo Wi-Fi): abra `http://<ip>:8080`, baixe e instale o certificado (a página traz o passo a passo de Android e iPhone) e depois abra
 `https://<ip>:8443`. O certificado se instala **uma vez só**. O Android exige tela de bloqueio configurada para aceitar certificado de CA.
@@ -123,25 +127,49 @@ docker compose up -d
 - **Segurança**: a CA só vale para IPs privados, `localhost` e `*.local` (*name constraints*): se `certs/ca/ca.key` vazar, ela ainda não emite certificado
   para `google.com`. Essa chave **nunca** vai para o container nem para a pasta servida na 8080. Mesmo assim, guarde-a e não a versione — `certs/` está no
   `.gitignore` e no `.dockerignore`. Se perdê-la, apague `certs/` e rode o script de novo (e reinstale a CA no celular).
-- **Cookie de sessão**: recebe o atributo `Secure` automaticamente quando a requisição chega por HTTPS (`X-Forwarded-Proto`), sem precisar de `COOKIE_SECURE=true`;
-  por `http://<ip>:3000` continua funcionando como antes.
+- **Cookie de sessão**: recebe o atributo `Secure` automaticamente quando a requisição chega por HTTPS (`X-Forwarded-Proto`), sem precisar de `COOKIE_SECURE=true`.
+  O **login do admin só é oferecido por HTTPS ou localhost** (veja "Login do admin").
 - **Remover**: apague a CA nas configurações de certificados do celular e `docker compose --profile https down` (ou tire `COMPOSE_PROFILES` do `.env`).
 - Só testa/desenvolve na máquina: **não use esta CA em produção**. Em produção, use um domínio real com certificado público (Let's Encrypt).
 
 ## Login do admin
 
-- **Senha**: guardada só como hash **bcrypt** (custo 12, sal próprio por hash). Nunca é criptografada de forma reversível, então
+- **HTTPS obrigatório**: fora de `localhost`, o formulário de login só aparece se a requisição chegou por HTTPS (o proxy precisa enviar
+  `X-Forwarded-Proto: https`; o Caddy do compose já envia). Por http puro a senha e o cookie passariam em texto claro pela rede, então a
+  página mostra um aviso no lugar do formulário e a Server Action também recusa. O servidor ainda envia `Strict-Transport-Security`.
+- **Senha**: guardada só como hash **bcrypt** (custo 12, sal próprio por hash), calculado pelo pacote **nativo** `bcrypt` na thread pool
+  (o `bcryptjs` rodava na mesma thread das requisições e uma enxurrada de logins travaria o site). Nunca é criptografada de forma reversível, então
   ninguém — nem quem acessa o banco — consegue "descriptografar" uma senha. Hashes antigos (scrypt) continuam valendo e são
   trocados por bcrypt no primeiro login. O bcrypt só lê os 72 primeiros bytes, por isso a política recusa senhas maiores.
 - **Sessão**: cookie `httpOnly` + `SameSite=Lax` com um **JWT HS256** (`jose`) assinado com `JWT_SECRET`, com `iss`, `aud`, `exp`,
   `jti` e `ver`. A verificação aceita só HS256 (nunca `alg: none`).
 - **Revogação**: o JWT sozinho não basta. O banco guarda o *hash* do `jti` em `admin_sessions`; o logout apaga a linha e o mesmo token
   deixa de valer. `admins.token_version` invalida todos os tokens quando a senha muda.
-- **Força bruta**: 5 senhas erradas seguidas bloqueiam a conta por 15 min (no banco, sobrevive a reinício), além do limite por IP/e-mail
-  em memória. Conta bloqueada responde igual a "muitas tentativas", sem revelar se o e-mail existe.
+- **Força bruta**: 5 senhas erradas seguidas bloqueiam a conta por 15 min (no banco, sobrevive a reinício), além dos limites em memória
+  (10 tentativas por IP e 5 por e-mail+IP a cada 15 min). Conta bloqueada responde igual a "muitas tentativas", sem revelar se o e-mail existe.
+- **Dono não fica trancado do lado de fora**: depois de um login bem-sucedido o navegador recebe o cookie `chamaai_trusted` (JWT de outra
+  audiência, 30 dias, amarrado à versão da credencial). Com ele, o bloqueio por força bruta não impede o admin de entrar (ainda precisa da senha
+  certa), então quem só descobriu o e-mail não consegue deixar o admin sem acesso. Trocar a senha invalida esse cookie. Se o bloqueio pegar o
+  admin num navegador novo, ele expira sozinho em 15 min.
+- **IP do cliente**: os limites usam o IP de `X-Forwarded-For` lido do FIM da lista, `TRUSTED_PROXY_HOPS` posições (o começo da lista é o cliente quem
+  escreve). Isso só vale se o app não for alcançável sem passar pelo proxy: por isso a porta 3000 é publicada só em `127.0.0.1` (`APP_BIND`).
 - **Autorização**: todo acesso restrito passa por `getAdmin()`/`requireAdmin()` (nega por padrão). `getAdminData()` exige admin por conta
   própria, mesmo que uma página esqueça de checar.
 - **Trocar a senha**: edite `ADMIN_PASSWORD` no `.env` e rode `docker compose up -d` (ou `npm run admin:create`).
+
+## Banco de dados: usuário restrito do app
+
+O `POSTGRES_USER` que o compose cria é **superusuário**; ele fica só com o serviço `migrate`. O `app` conecta como `APP_DB_USER`
+(`chamaai_app`), criado por `npm run db:app-role` (roda depois das migrações; é idempotente e usa `format(%I/%L)` do Postgres para citar nome e senha):
+só `SELECT/INSERT/UPDATE/DELETE` nas tabelas do app, sem criar/alterar/apagar tabelas, sem `TRUNCATE`, sem `COPY ... PROGRAM` e sem ver `schema_migrations`.
+Tabelas de migrações futuras já nascem acessíveis (`ALTER DEFAULT PRIVILEGES`). Assim, uma injeção de SQL num dia ruim não vira controle do banco.
+Em `npm run dev` fora do Docker, `DATABASE_URL` pode continuar apontando para o superusuário.
+
+## Avaliações: anti-abuso
+
+"Uma por aparelho" depende de um cookie que o usuário apaga quando quer, então há travas que não dependem dele: no máximo 2 avaliações por IP para o
+mesmo prestador a cada 24 h, 10 por IP por hora no total e um teto de **5 avaliações novas por prestador por hora** (no banco). Isso limita campanhas de
+avaliações falsas, mas não as impede por completo: o admin continua podendo apagar avaliações, e uma moderação prévia seria o próximo passo.
 
 ## O que mudou em relação ao protótipo
 
@@ -186,10 +214,10 @@ npm run lint:fix      # ESLint com correção automática (também formata)
 
 ```
 db/migrations/        SQL versionado (tabela schema_migrations controla o que já rodou)
-scripts/              migrate, seed, create-admin (rodam com tsx; também dentro do Docker)
+scripts/              migrate, db-app-role, seed, create-admin (rodam com tsx; também dentro do Docker)
 src/app/              rotas (page/layout), @modal (modal interceptado), /uploads, /api/health
 src/actions/          Server Actions (mutations): providers, engagement, admin
-src/server/           db, auth, queries, mutations, uploads, rate-limit (só no servidor)
+src/server/           db, auth, queries, mutations, uploads, rate-limit, request (só no servidor)
 src/lib/              constantes, formatação, schemas Zod, URL da busca (compartilhado cliente/servidor)
 src/components/       ui/, layout/, search/, profile/, register/, admin/
 ```
@@ -197,7 +225,8 @@ src/components/       ui/, layout/, search/, profile/, register/, admin/
 ## Limitações conhecidas / próximos passos
 
 - **Sem paginação**: a busca lista todos os aprovados (igual ao protótipo). Com centenas de prestadores, pagine em `searchProviders`.
-- **Rate limit em memória**: vale por instância. Com mais de uma réplica, troque por um limitador compartilhado (Redis/Postgres).
+- **Rate limit em memória**: vale por instância e zera ao reiniciar. Com mais de uma réplica, troque por um limitador compartilhado (Redis/Postgres).
+- **Avaliações sem moderação prévia**: entram publicadas na hora (há as travas de abuso acima). Aprovar antes de publicar exigiria status na tabela `reviews` e uma aba no painel.
 - **Fotos em disco local**: com várias réplicas, use volume compartilhado ou um storage S3-compatível.
 - Sem tela para trocar a senha do admin (use `npm run admin:create`) nem recuperação de senha.
 - Sem Content-Security-Policy (os demais cabeçalhos de segurança estão em `next.config.ts`).
