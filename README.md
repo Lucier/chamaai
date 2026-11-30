@@ -60,7 +60,10 @@ Criar outro admin: `npm run admin:create -- ana@exemplo.com "uma-senha-forte"`.
 | `APP_DB_USER` / `APP_DB_PASSWORD` | `chamaai_app` / — | Usuário do banco que o **app** usa, sem poder de superusuário nem DDL (veja "Banco de dados"). A senha é obrigatória no compose: ≥ 16 caracteres entre letras, dígitos e `. _ ~ -` (ela vai numa URL). Gere com `openssl rand -hex 24` |
 | `TRUSTED_PROXY_HOPS` | `1`          | Quantos proxies de confiança ficam entre o cliente e o app (o Caddy do perfil `https` = 1; sem proxy = 0). Define de onde se lê o IP nos limites de tentativas |
 | `APP_BIND`          | `127.0.0.1`   | Onde a porta do app é publicada. `0.0.0.0` abre para a rede em http puro (veja "Login do admin") |
-| `SESSION_TTL_DAYS`  | `7`           | Duração da sessão do admin (validade do JWT)                          |
+| `SESSION_TTL_DAYS`  | `7`           | Duração total da sessão do admin (validade do JWT)                    |
+| `SESSION_IDLE_HOURS` | `12`         | Horas sem usar o painel até a sessão cair (além do prazo total acima) |
+| `QUOTE_RETENTION_DAYS` | `90`       | Dias até um pedido de orçamento (dados pessoais do cliente) ser apagado sozinho; `0` = nunca |
+| `APP_MEM_LIMIT`     | `1g`          | Teto de memória do container `app` (`mem_limit` do compose)           |
 | `JWT_SECRET`        | —             | **Obrigatória** (≥ 32 caracteres) para o app. Assina o JWT do admin. Gere com `openssl rand -base64 48`; trocar desloga todos os admins. Não é usada por `migrate`/`seed` |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | —| Admin criado pelo `migrate`/`admin:create` (senha nova: ≥ 10 caracteres, até 72 bytes, com letras e números, sem conter o e-mail). O `.env` é a fonte da verdade: com a mesma senha rodar de novo não muda nada; com outra, redefine a senha e **encerra todas as sessões** |
 
@@ -115,17 +118,27 @@ docker compose up -d
 | Endereço | O que é |
 | --- | --- |
 | `https://<ip>:8443` | o app por HTTPS (HTTP/2) — é este que permite **instalar** |
-| `http://<ip>:8080` | página para **baixar e instalar a CA** no celular (só serve `ca.crt` e a página) |
+| `http://<ip>:8080` | página para **baixar e instalar a CA** no celular — **só existe enquanto você mantém o serviço `ca` ligado** (veja abaixo) |
 | `http://localhost:3000` | o app sem HTTPS, só no próprio computador (a porta não é publicada na rede; `APP_BIND=0.0.0.0` a abre, mas aí o login do admin é recusado) |
 
-**No celular** (mesmo Wi-Fi): abra `http://<ip>:8080`, baixe e instale o certificado (a página traz o passo a passo de Android e iPhone) e depois abra
-`https://<ip>:8443`. O certificado se instala **uma vez só**. O Android exige tela de bloqueio configurada para aceitar certificado de CA.
+**No celular** (mesmo Wi-Fi), **uma vez por aparelho**:
+
+```bash
+docker compose up -d ca      # liga a página da CA (http, porta 8080)
+# no celular: abra http://<ip>:8080, CONFIRA a impressão digital, baixe e instale o certificado
+docker compose stop ca       # desliga: ela não precisa ficar no ar
+```
+
+A página da CA é **http puro** (o celular ainda não confia no HTTPS), então alguém na mesma rede poderia trocar o certificado no caminho. Por isso ela fica
+desligada e a impressão digital mostrada nela **não basta**: compare com a que o `setup.sh` imprimiu no computador (ou rode
+`openssl x509 -in certs/ca/ca.crt -noout -fingerprint -sha256`). Se for diferente, não instale. Depois, abra `https://<ip>:8443` (a página traz o passo a
+passo de Android e iPhone). O Android exige tela de bloqueio configurada para aceitar certificado de CA.
 
 - **IP mudou** (o roteador renovou o endereço)? Rode `bash scripts/https/setup.sh` de novo e `docker compose restart proxy`. A CA é mantida, então o celular
   continua confiando; só o certificado do servidor é refeito. Nomes/IPs extras: `bash scripts/https/setup.sh 192.168.1.50 meu-pc.local`.
 - **Validade**: o certificado do servidor vale 365 dias (a Apple recusa mais de 825); a CA, 10 anos. O `setup.sh` mostra a data de vencimento.
 - **Segurança**: a CA só vale para IPs privados, `localhost` e `*.local` (*name constraints*): se `certs/ca/ca.key` vazar, ela ainda não emite certificado
-  para `google.com`. Essa chave **nunca** vai para o container nem para a pasta servida na 8080. Mesmo assim, guarde-a e não a versione — `certs/` está no
+  para `google.com`. Essa chave **nunca** vai para o container nem para a pasta servida pelo serviço `ca`. Mesmo assim, guarde-a e não a versione — `certs/` está no
   `.gitignore` e no `.dockerignore`. Se perdê-la, apague `certs/` e rode o script de novo (e reinstale a CA no celular).
 - **Cookie de sessão**: recebe o atributo `Secure` automaticamente quando a requisição chega por HTTPS (`X-Forwarded-Proto`), sem precisar de `COOKIE_SECURE=true`.
   O **login do admin só é oferecido por HTTPS ou localhost** (veja "Login do admin").
@@ -142,11 +155,15 @@ docker compose up -d
   ninguém — nem quem acessa o banco — consegue "descriptografar" uma senha. Hashes antigos (scrypt) continuam valendo e são
   trocados por bcrypt no primeiro login. O bcrypt só lê os 72 primeiros bytes, por isso a política recusa senhas maiores.
 - **Sessão**: cookie `httpOnly` + `SameSite=Lax` com um **JWT HS256** (`jose`) assinado com `JWT_SECRET`, com `iss`, `aud`, `exp`,
-  `jti` e `ver`. A verificação aceita só HS256 (nunca `alg: none`).
+  `jti` e `ver`. A verificação aceita só HS256 (nunca `alg: none`). Sob HTTPS o cookie se chama `__Host-chamaai_admin` (prefixo `__Host-`: o navegador só o
+  aceita com `Secure`, `Path=/` e sem `Domain`, e nenhum outro site/subdomínio consegue sobrescrevê-lo). Além do prazo total (`SESSION_TTL_DAYS`), a sessão
+  cai depois de `SESSION_IDLE_HOURS` sem uso (`admin_sessions.last_seen_at`, regravado no máximo a cada 5 min).
 - **Revogação**: o JWT sozinho não basta. O banco guarda o *hash* do `jti` em `admin_sessions`; o logout apaga a linha e o mesmo token
   deixa de valer. `admins.token_version` invalida todos os tokens quando a senha muda.
 - **Força bruta**: 5 senhas erradas seguidas bloqueiam a conta por 15 min (no banco, sobrevive a reinício), além dos limites em memória
-  (10 tentativas por IP e 5 por e-mail+IP a cada 15 min). Conta bloqueada responde igual a "muitas tentativas", sem revelar se o e-mail existe.
+  (10 tentativas por IP e 5 por e-mail+IP a cada 15 min). A tentativa é **reservada de forma atômica** (a linha do admin é travada com `FOR UPDATE` e a
+  falha é contada antes de conferir a senha): 50 requisições simultâneas não testam 50 senhas, só passam as 5 primeiras. Um e-mail que não existe também
+  bloqueia depois de 5 tentativas (`src/server/lockout.ts`), então a resposta não revela se o e-mail existe.
 - **Dono não fica trancado do lado de fora**: depois de um login bem-sucedido o navegador recebe o cookie `chamaai_trusted` (JWT de outra
   audiência, 30 dias, amarrado à versão da credencial). Com ele, o bloqueio por força bruta não impede o admin de entrar (ainda precisa da senha
   certa), então quem só descobriu o e-mail não consegue deixar o admin sem acesso. Trocar a senha invalida esse cookie. Se o bloqueio pegar o
@@ -155,7 +172,27 @@ docker compose up -d
   escreve). Isso só vale se o app não for alcançável sem passar pelo proxy: por isso a porta 3000 é publicada só em `127.0.0.1` (`APP_BIND`).
 - **Autorização**: todo acesso restrito passa por `getAdmin()`/`requireAdmin()` (nega por padrão). `getAdminData()` exige admin por conta
   própria, mesmo que uma página esqueça de checar.
-- **Trocar a senha**: edite `ADMIN_PASSWORD` no `.env` e rode `docker compose up -d` (ou `npm run admin:create`).
+- **Trocar a senha**: no painel, em **Segurança da conta** (pede a senha atual, aplica a mesma política da criação e desconecta os outros aparelhos), ou
+  edite `ADMIN_PASSWORD` no `.env` e rode `docker compose up -d` (ou `npm run admin:create`). **Sair de todos os aparelhos**, no mesmo lugar, encerra todas
+  as sessões e esquece os dispositivos confiáveis. Não há recuperação de senha por e-mail.
+- **Conferir o cadastro do prestador**: o WhatsApp informado não é verificado por código. Antes de aprovar, use o botão de WhatsApp do cartão do prestador
+  (na aba Pendentes) para confirmar com a pessoa que o número é dela.
+
+## Política de segurança do navegador (CSP)
+
+O `src/proxy.ts` gera um **nonce novo por requisição** e envia `Content-Security-Policy` (montada em `src/server/csp.ts`): só roda o script que o Next marcou
+com o nonce (e os que ele carregar), então um script injetado por XSS é bloqueado. Sem plugins (`object-src 'none'`), sem ser embutido em iframe
+(`frame-ancestors 'none'`), `<base>` e formulários só do próprio site, e nenhuma origem externa liberada. Ficou `style-src 'unsafe-inline'` porque o app usa
+`style={{…}}` e um nonce não cobre atributo `style`. Por usar nonce, **toda página precisa ser dinâmica** (renderizada por requisição): não use `generateStaticParams`
+nem `export const dynamic = 'force-static'` em páginas HTML. O servidor também envia HSTS, `X-Frame-Options`, `nosniff` e `Referrer-Policy`.
+
+## Containers
+
+- `app` e `migrate` rodam **sem root** e sem capacidades do kernel (`cap_drop: [ALL]`, `no-new-privileges`); o `app` tem o sistema de arquivos **somente leitura**
+  (as fotos vão para o volume `uploads`, o resto para `tmpfs`) e tetos de memória (`APP_MEM_LIMIT`) e de processos. O `migrate` usa o estágio `tools` do `Dockerfile`.
+- As imagens usam tags (`node:24-alpine`, `postgres:17-alpine`, `caddy:2-alpine`) e **não** digests fixos: sem uma automação (Renovate/Dependabot) para atualizá-los,
+  um digest fixo congelaria correções de segurança. Reconstrua periodicamente (`docker compose build --pull`).
+- O `ADMIN_PASSWORD` fica em texto no `.env` (permissão `600`, fora do git e da imagem): é só a senha inicial; depois de entrar, troque-a pelo painel e apague a linha.
 
 ## Banco de dados: usuário restrito do app
 
@@ -178,8 +215,10 @@ O Supabase fazia três trabalhos que agora são do código:
 - **Auth do admin** → tabelas `admins` / `admin_sessions`. Veja a seção abaixo.
 - **RLS** → regras em `src/actions/*` e `src/server/*`: o público só enxerga prestadores `approved`; só admin altera/exclui;
   avaliação e orçamento só para prestador aprovado; toda Server Action valida a entrada com Zod e checa a sessão.
-- **Storage** → fotos em `UPLOAD_DIR`, servidas por `/uploads/[...path]`. O servidor confere o formato pelos *bytes* (JPEG/PNG/WebP),
-  limita a 2 MB por foto/4 fotos e bloqueia path traversal.
+- **Storage** → fotos em `UPLOAD_DIR`, servidas por `/uploads/[...path]`. O servidor confere o formato pelos *bytes* (JPEG/PNG/WebP), limita a 2 MB por
+  foto/4 fotos e bloqueia path traversal, e **reencoda cada foto com o `sharp`**: o que é gravado é sempre uma imagem íntegra, sem EXIF/GPS e sem bytes escondidos
+  depois dela, com no máximo ~16 megapixels (contra "bomba de descompressão"). Só as fotos de prestadores **aprovados** são públicas (as de cadastros pendentes,
+  recusados ou pausados só abrem para o admin) e o cache é de 1 h, para uma foto removida não ficar um ano em cache.
 
 Outras mudanças:
 
@@ -228,6 +267,8 @@ src/components/       ui/, layout/, search/, profile/, register/, admin/
 - **Rate limit em memória**: vale por instância e zera ao reiniciar. Com mais de uma réplica, troque por um limitador compartilhado (Redis/Postgres).
 - **Avaliações sem moderação prévia**: entram publicadas na hora (há as travas de abuso acima). Aprovar antes de publicar exigiria status na tabela `reviews` e uma aba no painel.
 - **Fotos em disco local**: com várias réplicas, use volume compartilhado ou um storage S3-compatível.
-- Sem tela para trocar a senha do admin (use `npm run admin:create`) nem recuperação de senha.
-- Sem Content-Security-Policy (os demais cabeçalhos de segurança estão em `next.config.ts`).
-- Os arquivos `chama-ai.html` e `supabase-setup.sql` originais foram mantidos na raiz, intocados.
+- Sem recuperação de senha do admin por e-mail (use `npm run admin:create` com o servidor em mãos).
+- O WhatsApp do prestador e o telefone do cliente no orçamento não são verificados por código (SMS/WhatsApp exigiria um serviço externo).
+- O EXIF das fotos é removido no servidor depois de aplicar a orientação; fotos enviadas direto à action (sem passar pelo navegador) perdem só a metadata, não a rotação.
+- Os arquivos `chama-ai.html` e `supabase-setup.sql` do protótipo original ficam em `legacy/` (só referência: não são servidos nem entram na imagem;
+  o `chama-ai.html` tem uma senha de demonstração só do protótipo — veja `legacy/LEIA-ME.md`).

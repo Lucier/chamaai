@@ -3,7 +3,13 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 // Os módulos abaixo só existem no servidor do Next e/ou falam com o banco: aqui entram simulados.
 vi.mock('server-only', () => ({}))
 vi.mock('next/headers', () => ({ cookies: vi.fn(), headers: vi.fn() }))
-const db = vi.hoisted(() => ({ query: vi.fn(), queryOne: vi.fn(), PG_UNIQUE_VIOLATION: '23505' }))
+const client = vi.hoisted(() => ({ query: vi.fn() }))
+const db = vi.hoisted(() => ({
+  query: vi.fn(),
+  queryOne: vi.fn(),
+  withTransaction: vi.fn(),
+  PG_UNIQUE_VIOLATION: '23505',
+}))
 vi.mock('./db', () => db)
 
 beforeAll(() => {
@@ -14,6 +20,8 @@ beforeAll(() => {
 beforeEach(() => {
   db.query.mockReset().mockResolvedValue([])
   db.queryOne.mockReset()
+  client.query.mockReset()
+  db.withTransaction.mockReset().mockImplementation(async (fn: (c: typeof client) => unknown) => fn(client))
 })
 
 /* ---------------- IP do cliente (X-Forwarded-For) ---------------- */
@@ -141,7 +149,7 @@ describe('JWT de dispositivo confiável', () => {
   })
 })
 
-/* ---------------- Bloqueio de conta x dispositivo confiável ---------------- */
+/* ---------------- Bloqueio de conta: reserva atômica + dispositivo confiável ---------------- */
 
 describe('authenticate: bloqueio por força bruta', () => {
   const PASSWORD = 'senha-certa-123'
@@ -153,56 +161,145 @@ describe('authenticate: bloqueio por força bruta', () => {
     hash = await hashPassword(PASSWORD)
   })
 
-  const adminRow = (locked: boolean) => ({ id: ADMIN_ID, password_hash: hash, token_version: 2, locked })
-  const updates = () => db.query.mock.calls.map((c) => String(c[0]))
+  /** O banco devolve a linha do admin (já travada com FOR UPDATE) e aceita o UPDATE que conta a tentativa. */
+  const withAdmin = (locked: boolean) =>
+    client.query.mockResolvedValueOnce({ rows: [{ id: ADMIN_ID, password_hash: hash, token_version: 2, locked }] })
+  const counted = () => client.query.mock.calls.filter((c) => String(c[0]).includes('failed_attempts'))
+  const successUpdates = () => db.query.mock.calls.map((c) => String(c[0]))
 
-  it('conta bloqueada recusa até a senha certa quando o navegador não é conhecido', async () => {
+  it('conta bloqueada recusa até a senha certa quando o navegador não é conhecido, sem mexer no bloqueio', async () => {
     const { authenticate } = await import('./auth')
-    db.queryOne.mockResolvedValue(adminRow(true))
+    withAdmin(true)
     expect(await authenticate('a@b.com', PASSWORD)).toEqual({ ok: false, reason: 'locked' })
-    expect(updates()).toHaveLength(0) // e não mexe no bloqueio
+    expect(counted()).toHaveLength(0)
+    expect(db.query).not.toHaveBeenCalled()
   })
 
   it('o dono (dispositivo confiável) entra mesmo com a conta bloqueada, e isso a destrava', async () => {
     const { authenticate } = await import('./auth')
-    db.queryOne.mockResolvedValue(adminRow(true))
+    withAdmin(true)
     const res = await authenticate('a@b.com', PASSWORD, { adminId: ADMIN_ID, version: 2 })
     expect(res).toEqual({ ok: true, adminId: ADMIN_ID, version: 2 })
-    expect(updates().some((q) => q.includes('locked_until = null'))).toBe(true)
+    expect(successUpdates().some((q) => q.includes('locked_until = null'))).toBe(true)
   })
 
   it('dispositivo confiável com a senha ERRADA não entra e não estende o bloqueio', async () => {
     const { authenticate } = await import('./auth')
-    db.queryOne.mockResolvedValue(adminRow(true))
+    withAdmin(true)
     const res = await authenticate('a@b.com', 'senha-errada-999', { adminId: ADMIN_ID, version: 2 })
     expect(res).toEqual({ ok: false, reason: 'invalid' })
-    expect(updates()).toHaveLength(0)
+    expect(counted()).toHaveLength(0)
+    expect(db.query).not.toHaveBeenCalled()
   })
 
   it('confiança de outra credencial (senha trocada) ou de outro admin não vale', async () => {
     const { authenticate } = await import('./auth')
-    db.queryOne.mockResolvedValue(adminRow(true))
+    withAdmin(true)
     expect(await authenticate('a@b.com', PASSWORD, { adminId: ADMIN_ID, version: 1 })).toEqual({
       ok: false,
       reason: 'locked',
     })
+    withAdmin(true)
     expect(await authenticate('a@b.com', PASSWORD, { adminId: 'outro-admin', version: 2 })).toEqual({
       ok: false,
       reason: 'locked',
     })
   })
 
-  it('conta livre: senha errada continua contando a falha (comportamento anterior)', async () => {
+  it('conta livre: a tentativa é contada ANTES de conferir a senha (na mesma transação que trava a linha)', async () => {
     const { authenticate } = await import('./auth')
-    db.queryOne.mockResolvedValue(adminRow(false))
+    withAdmin(false)
     expect(await authenticate('a@b.com', 'senha-errada-999')).toEqual({ ok: false, reason: 'invalid' })
-    expect(updates().some((q) => q.includes('failed_attempts'))).toBe(true)
+    expect(String(client.query.mock.calls[0]![0])).toContain('for update')
+    expect(counted()).toHaveLength(1)
+    expect(db.query).not.toHaveBeenCalled() // a falha já estava contada: nada mais a gravar
   })
 
-  it('e-mail inexistente responde "inválido" (sem revelar nada)', async () => {
+  it('conta livre com a senha certa: conta, entra e zera o contador', async () => {
     const { authenticate } = await import('./auth')
-    db.queryOne.mockResolvedValue(null)
-    expect(await authenticate('x@y.com', PASSWORD)).toEqual({ ok: false, reason: 'invalid' })
+    withAdmin(false)
+    expect(await authenticate('a@b.com', PASSWORD)).toEqual({ ok: true, adminId: ADMIN_ID, version: 2 })
+    expect(counted()).toHaveLength(1)
+    expect(successUpdates().some((q) => q.includes('failed_attempts = 0'))).toBe(true)
+  })
+
+  it('e-mail inexistente também bloqueia após 5 tentativas (a resposta não revela se o e-mail existe)', async () => {
+    const { authenticate } = await import('./auth')
+    client.query.mockResolvedValue({ rows: [] }) // nenhum admin com esse e-mail
+    const run = async (email: string, times: number) => {
+      const out: string[] = []
+      for (let i = 0; i < times; i++) {
+        const r = await authenticate(email, 'qualquer-senha-1')
+        out.push(r.ok ? 'ok' : r.reason)
+      }
+      return out
+    }
+    // Igual a um admin real: 5 respostas "inválido", depois "bloqueado".
+    expect(await run('sequencia@x.com', 7)).toEqual([
+      'invalid',
+      'invalid',
+      'invalid',
+      'invalid',
+      'invalid',
+      'locked',
+      'locked',
+    ])
+    // Cada e-mail tem a própria contagem.
+    expect(await run('outro-ninguem@x.com', 1)).toEqual(['invalid'])
+  }, 20_000)
+})
+
+/* ---------------- Contador de e-mail inexistente ---------------- */
+
+describe('createAttemptTracker', () => {
+  it('imita o bloqueio real: 5 tentativas, depois bloqueado pelo tempo todo, depois tentativas novas', async () => {
+    const { createAttemptTracker } = await import('./lockout')
+    const t = createAttemptTracker({ max: 5, lockMs: 900_000 })
+    const out = Array.from({ length: 7 }, () => t.attempt('a@x.com', 1_000))
+    expect(out).toEqual(['allowed', 'allowed', 'allowed', 'allowed', 'allowed', 'locked', 'locked'])
+    expect(t.attempt('a@x.com', 1_000 + 899_999)).toBe('locked')
+    expect(t.attempt('a@x.com', 1_000 + 900_000)).toBe('allowed') // passou o bloqueio
+    expect(t.attempt('b@x.com', 1_000)).toBe('allowed') // outra chave não é afetada
+  })
+  it('tem teto de chaves', async () => {
+    const { createAttemptTracker } = await import('./lockout')
+    const t = createAttemptTracker({ max: 5, lockMs: 1000, maxKeys: 100 })
+    for (let i = 0; i < 1_000; i++) t.attempt(`k${i}`)
+    expect(t.size()).toBeLessThanOrEqual(100)
+  })
+})
+
+/* ---------------- CSP ---------------- */
+
+describe('buildCsp', () => {
+  it('só roda script com o nonce da requisição: sem unsafe-inline nem unsafe-eval em produção', async () => {
+    const { buildCsp } = await import('./csp')
+    const csp = buildCsp('abc123==')
+    const script = csp.split('; ').find((d) => d.startsWith('script-src'))!
+    expect(script).toContain("'nonce-abc123=='")
+    expect(script).toContain("'strict-dynamic'")
+    expect(script).not.toContain('unsafe-inline')
+    expect(script).not.toContain('unsafe-eval')
+  })
+  it('em desenvolvimento libera unsafe-eval (o React exige), e só aí', async () => {
+    const { buildCsp } = await import('./csp')
+    expect(buildCsp('n', true)).toContain("'unsafe-eval'")
+    expect(buildCsp('n', false)).not.toContain("'unsafe-eval'")
+  })
+  it('fecha o resto: sem plugins, sem iframe de terceiros, <base> e formulários só do próprio site', async () => {
+    const { buildCsp } = await import('./csp')
+    const csp = buildCsp('n')
+    for (const d of [
+      "object-src 'none'",
+      "frame-ancestors 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+      "default-src 'self'",
+    ]) {
+      expect(csp).toContain(d)
+    }
+    expect(csp).not.toContain('upgrade-insecure-requests') // quebraria o http://localhost
+    expect(csp).not.toMatch(/https?:\/\//) // nenhuma origem externa liberada
   })
 })
 

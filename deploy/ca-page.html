@@ -30,7 +30,7 @@
 
   <div class="card">
     <a class="btn primary" href="/ca.crt" download="chama-ai-ca.crt">1. Baixar o certificado</a>
-    <p class="muted" style="margin-top:12px">Impressão digital (SHA-256) — confira se for pedida:</p>
+    <p class="muted" style="margin-top:12px"><strong>Antes de instalar, confira:</strong> esta impressão digital (SHA-256) precisa ser <strong>idêntica</strong> à que o computador mostrou ao rodar <code>setup.sh</code> (ou <code>openssl x509 -in certs/ca/ca.crt -noout -fingerprint -sha256</code>). Esta página chega por http, sem proteção: só a comparação com o computador garante que ninguém trocou o certificado no caminho. Se for diferente, <strong>não instale</strong>.</p>
     <div class="fp">__FINGERPRINT__</div>
   </div>
 

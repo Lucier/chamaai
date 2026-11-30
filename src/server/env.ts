@@ -9,6 +9,13 @@ const envSchema = z.object({
     .default('false')
     .transform((v) => v === 'true'),
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(7),
+  /** Horas sem usar o painel até a sessão do admin cair (além do prazo total de SESSION_TTL_DAYS). */
+  SESSION_IDLE_HOURS: z.coerce.number().int().min(1).max(720).default(12),
+  /**
+   * Por quantos dias se guarda o pedido de orçamento (nome, telefone e bairro do cliente). Passado o prazo, ele é
+   * apagado sozinho (LGPD: guardar só pelo tempo necessário). 0 = nunca apagar.
+   */
+  QUOTE_RETENTION_DAYS: z.coerce.number().int().min(0).max(3650).default(90),
   /**
    * Quantos proxies de confiança ficam entre o cliente e o app (o Caddy do compose = 1). Define de qual ponto de
    * X-Forwarded-For se lê o IP do cliente nos limitadores. 0 = sem proxy: os cabeçalhos são ignorados.

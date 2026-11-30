@@ -23,7 +23,9 @@ services:
   migrate:
     build:
       context: .
-      target: builder
+      target: tools # o estágio de build, mas sem root
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     command: sh -c "npm run db:migrate && npm run db:app-role && npm run admin:create"
     environment:
       # Aqui (e só aqui) o superusuário: ele cria as tabelas e o usuário restrito que o `app` usa.
@@ -53,6 +55,16 @@ services:
       JWT_SECRET: "${JWT_SECRET:?defina JWT_SECRET no .env - gere com openssl rand -base64 48}"
     volumes:
       - uploads:/data/uploads
+    # Endurecimento: sem capacidades do kernel, sem escalar privilégio, sistema de arquivos só de leitura (as fotos
+    # vão para o volume acima e o resto do que o Node/sharp escrevem para o tmpfs) e tetos de memória e de processos.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/.next/cache
+    mem_limit: ${APP_MEM_LIMIT:-1g}
+    pids_limit: 256
     ports:
       # Só no próprio computador. Exposto à rede (APP_BIND=0.0.0.0) o login do admin passaria em http puro e o IP do
       # cliente (X-Forwarded-For) poderia ser forjado para driblar os limites. Para a rede, use o proxy HTTPS (8443).
@@ -74,7 +86,6 @@ services:
         condition: service_healthy
     ports:
       - "${HTTPS_PORT:-8443}:8443"
-      - "${CA_PORT:-8080}:8080"
     volumes:
       # create_host_path: false -> se faltar rodar o setup.sh, o compose reclama em vez de criar pastas vazias.
       # selinux: z -> necessário no Fedora para o container ler os arquivos montados.
@@ -88,16 +99,36 @@ services:
         target: /certs
         read_only: true
         bind: { create_host_path: false, selinux: z }
+    healthcheck:
+      # Endereço só do container (127.0.0.1:8081, não publicado); veja o Caddyfile.
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8081/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Página para baixar e instalar a CA no celular. Fica DESLIGADA: ela é servida em http puro (o celular ainda não
+  # confia no HTTPS), então qualquer um na rede poderia trocar o certificado no caminho. Ligue só para instalar e desligue:
+  #   docker compose up -d ca        ...instala no celular...        docker compose stop ca
+  # (explicitamente chamado, o serviço liga o próprio perfil). Sem `restart`: não volta sozinha após reiniciar o PC.
+  ca:
+    profiles: ["ca"]
+    image: caddy:2-alpine
+    restart: "no"
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE] # o binário do Caddy tem essa capacidade de arquivo
+    ports:
+      - "${CA_PORT:-8080}:8080"
+    volumes:
+      - type: bind
+        source: ./deploy/Caddyfile.ca
+        target: /etc/caddy/Caddyfile
+        read_only: true
+        bind: { create_host_path: false, selinux: z }
       - type: bind
         source: ./certs/web
         target: /srv/web
         read_only: true
         bind: { create_host_path: false, selinux: z }
-    healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ca.crt"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
 
 volumes:
   pgdata:

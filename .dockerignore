@@ -8,8 +8,6 @@ uploads
 certs
 deploy
 coverage
-chama-ai.html
-supabase-setup.sql
 legacy
 *.md
 Dockerfile

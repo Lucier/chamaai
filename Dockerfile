@@ -15,6 +15,11 @@ FROM deps AS builder
 COPY . .
 RUN npm run build
 
+# ---- ferramentas do `migrate` (db:migrate, db:app-role, admin:create): o mesmo estágio de build, mas SEM root.
+#      O container só precisa ler os arquivos e falar com o banco; não há por que rodá-lo como root.
+FROM builder AS tools
+USER node
+
 # ---- imagem final, enxuta e sem root ----
 FROM base AS runner
 ENV NODE_ENV=production \

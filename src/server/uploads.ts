@@ -1,5 +1,6 @@
 import { mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import sharp from 'sharp'
 import { MAX_PHOTO_BYTES, MAX_PHOTOS } from '@/lib/constants'
 import { getEnv } from './env'
 
@@ -24,6 +25,33 @@ export function sniffImage(buf: Buffer): Ext | null {
   return null
 }
 
+/** Teto de pixels de uma foto (~16 MP): um arquivo pequeno que "explode" na memória (bomba de descompressão) é recusado. */
+export const MAX_PHOTO_PIXELS = 16_000_000
+
+/**
+ * Decodifica e REGRAVA a imagem (não só confere o começo do arquivo): o resultado é sempre uma imagem válida do
+ * formato anunciado, sem EXIF/GPS/XMP nem bytes a mais (HTML ou código escondido num arquivo que também é imagem),
+ * e com no máximo MAX_PHOTO_PIXELS. Devolve null se não for uma imagem íntegra. O navegador já reduz a foto antes
+ * do envio, mas isto roda no servidor porque quem chama a action direto não passa pelo navegador.
+ */
+export async function sanitizeImage(buf: Buffer): Promise<{ data: Buffer; ext: Ext } | null> {
+  const ext = sniffImage(buf)
+  if (!ext) return null
+  try {
+    // rotate() aplica a orientação do EXIF (a foto não "deita") e o sharp não copia metadados para a saída.
+    const img = sharp(buf, { limitInputPixels: MAX_PHOTO_PIXELS }).rotate()
+    const data =
+      ext === 'jpg'
+        ? await img.jpeg({ quality: 90 }).toBuffer()
+        : ext === 'png'
+          ? await img.png({ compressionLevel: 9 }).toBuffer()
+          : await img.webp({ quality: 90 }).toBuffer()
+    return { data, ext }
+  } catch {
+    return null // corrompida, truncada, grande demais ou não é imagem de verdade
+  }
+}
+
 /** URL pública de uma foto a partir da chave guardada no banco. */
 export const photoUrl = (key: string) => `/uploads/${key}`
 
@@ -36,12 +64,12 @@ export async function savePhotos(providerId: string, files: File[]): Promise<str
     for (const [i, file] of files.entries()) {
       if (file.size > MAX_PHOTO_BYTES) throw new UploadError('Foto muito grande ou em formato não aceito.')
       const buf = Buffer.from(await file.arrayBuffer())
-      const ext = sniffImage(buf)
-      if (!ext) throw new UploadError('Foto muito grande ou em formato não aceito.')
-      const key = `prestadores/${providerId}/${i + 1}-${Date.now()}.${ext}`
+      const clean = await sanitizeImage(buf)
+      if (!clean) throw new UploadError('Foto muito grande ou em formato não aceito.')
+      const key = `prestadores/${providerId}/${i + 1}-${Date.now()}.${clean.ext}`
       const target = path.join(root, key)
       await mkdir(/*turbopackIgnore: true*/ path.dirname(target), { recursive: true })
-      await writeFile(/*turbopackIgnore: true*/ target, buf, { flag: 'wx' })
+      await writeFile(/*turbopackIgnore: true*/ target, clean.data, { flag: 'wx' })
       keys.push(key)
     }
     return keys
@@ -68,7 +96,13 @@ export async function removePhotos(keys: string[]): Promise<void> {
   }
 }
 
-const KEY_RE = /^prestadores\/[0-9a-f-]{36}\/[A-Za-z0-9._-]+\.(jpg|png|webp)$/
+const KEY_RE =
+  /^prestadores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/[A-Za-z0-9._-]+\.(jpg|png|webp)$/
+
+/** Id do prestador dono da foto (a chave tem o formato prestadores/<uuid>/<arquivo>), ou null se a chave for inválida. */
+export function uploadProviderId(key: string): string | null {
+  return KEY_RE.exec(key)?.[1] ?? null
+}
 
 /** Converte uma chave em caminho de arquivo, ou null se for inválida / tentar sair da pasta. */
 export function resolveUploadPath(key: string): string | null {

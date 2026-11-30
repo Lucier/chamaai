@@ -2,9 +2,16 @@
 
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
-import { firstErrors, idSchema, loginSchema } from '@/lib/schemas'
+import { adminCredentialsSchema, changePasswordSchema, firstErrors, idSchema, loginSchema } from '@/lib/schemas'
 import type { ActionResult } from '@/lib/types'
-import { getAdmin, isSecureConnection, loginAdmin, logoutAdmin } from '@/server/auth'
+import {
+  changeAdminPassword,
+  getAdmin,
+  isSecureConnection,
+  loginAdmin,
+  logoutAdmin,
+  logoutEverywhere,
+} from '@/server/auth'
 import * as db from '@/server/mutations'
 import { clientIp, rateLimit, TOO_MANY } from '@/server/rate-limit'
 
@@ -53,6 +60,50 @@ export async function login(input: unknown): Promise<ActionResult> {
 
 export async function logout(): Promise<ActionResult> {
   await logoutAdmin()
+  revalidatePath('/', 'layout')
+  return { ok: true }
+}
+
+/** Encerra a sessão em TODOS os aparelhos (inclusive este) e invalida os "dispositivos confiáveis". */
+export async function logoutAllDevices(): Promise<ActionResult> {
+  const admin = await getAdmin()
+  if (!admin) return { ok: false, message: EXPIRED }
+  await logoutEverywhere(admin.id)
+  revalidatePath('/', 'layout')
+  return { ok: true }
+}
+
+/** Troca a senha do admin logado; as sessões dos outros aparelhos caem e este continua logado. */
+export async function changePassword(input: unknown): Promise<ActionResult> {
+  if (!(await isSecureConnection())) return { ok: false, message: INSECURE_LOGIN }
+  const admin = await getAdmin()
+  if (!admin) return { ok: false, message: EXPIRED }
+
+  // Quem tem uma sessão roubada não pode ficar adivinhando a senha atual: poucas tentativas por admin e por IP.
+  if (
+    !rateLimit(`chpw-admin:${admin.id}`, 5, 15 * 60_000) ||
+    !rateLimit(`chpw-ip:${await clientIp()}`, 10, 15 * 60_000)
+  ) {
+    return { ok: false, message: TOO_MANY }
+  }
+  const parsed = changePasswordSchema.safeParse(input)
+  if (!parsed.success) {
+    return { ok: false, message: 'Confira os campos.', fieldErrors: firstErrors(parsed.error) }
+  }
+  // A mesma política da criação do admin, inclusive "a senha não pode conter o e-mail".
+  const policy = adminCredentialsSchema.safeParse({ email: admin.email, password: parsed.data.next })
+  if (!policy.success) {
+    const message = policy.error.issues[0]?.message ?? 'Senha inválida.'
+    return { ok: false, message, fieldErrors: { next: message } }
+  }
+  try {
+    if ((await changeAdminPassword(admin, parsed.data.current, parsed.data.next)) === 'wrong') {
+      return { ok: false, message: 'Senha atual incorreta.', fieldErrors: { current: 'Senha atual incorreta.' } }
+    }
+  } catch (err) {
+    console.error('[changePassword]', err)
+    return { ok: false, message: 'Não foi possível trocar a senha agora. Tente de novo.' }
+  }
   revalidatePath('/', 'layout')
   return { ok: true }
 }

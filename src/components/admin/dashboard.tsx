@@ -18,9 +18,15 @@ import {
 import type { AdminReview, ProviderWithRating, Quote } from '@/lib/types'
 import { whatsappLink } from '@/lib/whatsapp'
 import { AdminActionButton } from './action-button'
+import { AccountPanel } from './account-panel'
 import { AdminToolbar } from './toolbar'
 
-type Data = { providers: ProviderWithRating[]; reviews: AdminReview[]; quotes: Quote[] }
+type Data = {
+  providers: ProviderWithRating[]
+  reviews: AdminReview[]
+  quotes: Quote[]
+  quoteRetentionDays: number
+}
 
 const priceText = (p: ProviderWithRating) => (isPriceOnRequest(p) ? 'A combinar' : formatBRL(p.price))
 
@@ -46,6 +52,9 @@ export function Dashboard({ tab, data }: { tab: AdminTab; data: Data }) {
           <p className="text-[13px] text-muted">Atualizado em {formatDateTime(new Date())}</p>
         </div>
         <AdminToolbar />
+      </div>
+      <div className="mt-2">
+        <AccountPanel />
       </div>
 
       <div className="mt-6 grid grid-cols-2 gap-3 sm:gap-4 wide:grid-cols-4">
@@ -87,7 +96,7 @@ export function Dashboard({ tab, data }: { tab: AdminTab; data: Data }) {
           />
         )}
         {tab === 'avaliacoes' && <ReviewsTable reviews={data.reviews} />}
-        {tab === 'orcamentos' && <QuotesTable quotes={data.quotes} />}
+        {tab === 'orcamentos' && <QuotesTable quotes={data.quotes} retentionDays={data.quoteRetentionDays} />}
       </div>
     </div>
   )
@@ -347,11 +356,15 @@ function ReviewsTable({ reviews }: { reviews: AdminReview[] }) {
   )
 }
 
-function QuotesTable({ quotes }: { quotes: Quote[] }) {
+function QuotesTable({ quotes, retentionDays }: { quotes: Quote[]; retentionDays: number }) {
   return (
     <TableCard
       title="Pedidos de orçamento"
-      note="Cópia de cada pedido enviado pelos clientes no WhatsApp."
+      note={`Cópia de cada pedido enviado pelos clientes no WhatsApp. ${
+        retentionDays > 0
+          ? `Têm dados pessoais dos clientes: são apagados sozinhos depois de ${retentionDays} dias.`
+          : 'Têm dados pessoais dos clientes: apague os que não precisa mais.'
+      }`}
       empty={quotes.length ? undefined : 'Nenhum pedido de orçamento ainda.'}
     >
       <Head cols={['Data', 'Prestador', 'Cliente', 'Bairro', 'Quando', 'Pedido', 'Ações']} />
