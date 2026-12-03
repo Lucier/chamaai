@@ -1,10 +1,12 @@
-# Só vale para `vercel deploy` pela CLI (o deploy via Git usa só o que está commitado).
-.env
-.env.*
-!.env.example
-certs
-uploads
-legacy
-deploy
-pnpm-lock.yaml
-pnpm-workspace.yaml
+# Padrões SEM "/" no início valem para qualquer pasta do projeto, não só a raiz (como no .gitignore). Foi assim que
+# `uploads` engoliu src/app/uploads e a rota das fotos sumiu do deploy. Por isso tudo aqui é ancorado na raiz com "/".
+# O teste src/lib/vercelignore.test.ts trava a volta desse erro.
+/.env
+/.env.*
+!/.env.example
+/certs
+/uploads
+/legacy
+/deploy
+/pnpm-lock.yaml
+/pnpm-workspace.yaml
