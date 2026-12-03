@@ -4,7 +4,7 @@ import { Card, EmptyState } from '@/components/ui/card'
 import { pluralize } from '@/lib/format'
 import type { SearchFilters } from '@/lib/schemas'
 import { searchProviders } from '@/server/queries'
-import { clientIp, rateLimit } from '@/server/rate-limit'
+import { clientIp, rateLimitLocal } from '@/server/rate-limit'
 import { ClearFiltersButton } from './clear-filters'
 import { ProviderCard } from './provider-card'
 
@@ -16,7 +16,7 @@ export function hasActiveFilters(f: SearchFilters) {
 const SEARCHES_PER_MINUTE = 300
 
 export async function Results({ filters, totalApproved }: { filters: SearchFilters; totalApproved: number }) {
-  if (!rateLimit(`search:${await clientIp()}`, SEARCHES_PER_MINUTE, 60_000)) {
+  if (!rateLimitLocal(`search:${await clientIp()}`, SEARCHES_PER_MINUTE, 60_000)) {
     return (
       <EmptyState icon="⏳" title="Muitas buscas em pouco tempo" className="mt-6">
         Aguarde um minuto e tente de novo.

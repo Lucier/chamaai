@@ -1,11 +1,51 @@
 import { headers } from 'next/headers'
+import { query } from './db'
 import { getEnv } from './env'
 import { pickClientIp } from './request'
 
 /*
- * Limitador simples em memória (janela deslizante) para os endpoints públicos.
- * Vale por instância do servidor e zera ao reiniciar: suficiente para um deploy único; com várias
- * réplicas, troque por um limitador compartilhado (ex.: Redis ou tabela no Postgres).
+ * Dois limitadores, para dois usos:
+ *
+ *  - `rateLimit` (assíncrono, no Postgres): vale para TODAS as instâncias do servidor e sobrevive a reinício. É o que
+ *    protege login, cadastro, avaliação e orçamento. Na Vercel cada requisição pode cair numa instância diferente, então
+ *    um contador em memória não limitaria nada.
+ *  - `rateLimitLocal` (síncrono, em memória): vale por instância e zera ao reiniciar. Só para a busca, que acontece a
+ *    cada tecla e não vale uma ida ao banco; ela é um freio de custo, não de abuso.
+ */
+
+/** Janela fixa por chave, numa única instrução atômica. Passou do limite, o contador para em `limit + 1`. */
+const HIT_SQL = `
+  insert into rate_limits as r (key, hits, reset_at)
+  values ($1, 1, now() + make_interval(secs => $2))
+  on conflict (key) do update set
+    hits     = case when r.reset_at <= now() then 1 else least(r.hits + 1, $3::int + 1) end,
+    reset_at = case when r.reset_at <= now() then now() + make_interval(secs => $2) else r.reset_at end
+  returning hits`
+
+/** Chaves vencidas são apagadas de carona, no máximo a cada 10 min por instância (não há cron no app). */
+const PURGE_EVERY_MS = 10 * 60_000
+let lastPurge = 0
+
+export function purgeExpiredThrottle(now = Date.now()): Promise<unknown> | null {
+  if (now - lastPurge < PURGE_EVERY_MS) return null
+  lastPurge = now
+  return query(`delete from rate_limits where reset_at < now() - interval '1 hour'`).catch((e) =>
+    console.warn('[rate-limit] não limpou chaves vencidas:', e),
+  )
+}
+
+/**
+ * Conta mais uma tentativa nesta chave e diz se ela passa: no máximo `limit` por janela de `windowMs`.
+ * Se o banco falhar, a exceção sobe (a ação também não teria como gravar nada) em vez de liberar sem limite.
+ */
+export async function rateLimit(key: string, limit: number, windowMs: number): Promise<boolean> {
+  const rows = await query<{ hits: number }>(HIT_SQL, [key, windowMs / 1000, limit])
+  await purgeExpiredThrottle()
+  return (rows[0]?.hits ?? limit + 1) <= limit
+}
+
+/*
+ * Limitador em memória (janela deslizante), por instância.
  */
 type Entry = { times: number[]; windowMs: number }
 
@@ -34,7 +74,7 @@ function makeRoom(now: number) {
   }
 }
 
-export function rateLimit(key: string, limit: number, windowMs: number): boolean {
+export function rateLimitLocal(key: string, limit: number, windowMs: number): boolean {
   const now = Date.now()
   const entry = hits.get(key)
   const recent = entry ? entry.times.filter((t) => now - t < windowMs) : []

@@ -9,6 +9,8 @@ import { BodyTooLargeError, isSameOrigin, readFormDataLimited } from '@/server/r
 import { checkPhotoFiles, removePhotos, savePhotos, UploadError } from '@/server/uploads'
 
 export const dynamic = 'force-dynamic'
+// Na Vercel: processar 4 fotos (sharp) e enviá-las ao Storage cabe folgado em 30 s; o padrão da plataforma pode ser menor.
+export const maxDuration = 30
 
 /**
  * Cadastro público de prestador (entra como "pendente" até o admin aprovar).
@@ -28,7 +30,13 @@ export async function POST(request: Request) {
     return reply(403, { ok: false, message: 'Origem não permitida.' })
   }
   // Antes de ler o corpo: quem estourou o limite de tentativas não faz o servidor receber nem um byte.
-  if (!rateLimit(`register:${await clientIp()}`, 5, 60 * 60_000)) return reply(429, { ok: false, message: TOO_MANY })
+  try {
+    if (!(await rateLimit(`register:${await clientIp()}`, 5, 60 * 60_000)))
+      return reply(429, { ok: false, message: TOO_MANY })
+  } catch (err) {
+    console.error('[cadastro] limitador', err)
+    return reply(500, { ok: false, message: 'Não foi possível enviar seu cadastro. Tente de novo em instantes.' })
+  }
 
   if (!h.get('content-type')?.toLowerCase().startsWith('multipart/form-data')) {
     return reply(415, { ok: false, message: 'Formato de envio não aceito.' })

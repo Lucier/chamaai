@@ -11,7 +11,7 @@ import {
   verifySessionToken,
   type DeviceTrustClaims,
 } from './jwt'
-import { createAttemptTracker } from './lockout'
+import { attemptUnknownEmail } from './lockout'
 import { dummyHash, hashPassword, needsRehash, verifyPassword } from './password'
 import { isSecureTransport } from './request'
 
@@ -29,9 +29,6 @@ const cookieName = (base: string, secure: boolean) => (secure ? `__Host-${base}`
 /** Falhas seguidas que bloqueiam a conta, e por quanto tempo. */
 export const MAX_FAILED_LOGINS = 5
 export const LOCK_MINUTES = 15
-
-/** Faz e-mail inexistente bloquear igual a e-mail real (veja lockout.ts). */
-const unknownEmails = createAttemptTracker({ max: MAX_FAILED_LOGINS, lockMs: LOCK_MINUTES * 60_000 })
 
 const sha256 = (v: string) => createHash('sha256').update(v).digest('hex')
 
@@ -101,7 +98,9 @@ export async function authenticate(
   const matches = await verifyPassword(password, admin?.password_hash ?? (await dummyHash()))
 
   if (!admin) {
-    return { ok: false, reason: unknownEmails.attempt(email) === 'locked' ? 'locked' : 'invalid' }
+    // E-mail inexistente bloqueia igual a e-mail real (veja lockout.ts).
+    const attempt = await attemptUnknownEmail(email, { max: MAX_FAILED_LOGINS, lockMs: LOCK_MINUTES * 60_000 })
+    return { ok: false, reason: attempt === 'locked' ? 'locked' : 'invalid' }
   }
   if (admin.refused) return { ok: false, reason: 'locked' }
   if (!matches) return { ok: false, reason: 'invalid' }

@@ -1,4 +1,6 @@
+import { attachDatabasePool } from '@vercel/functions'
 import { Pool, type PoolClient, type QueryResultRow } from 'pg'
+import { buildPoolConfig } from './db-config'
 import { getEnv } from './env'
 
 // Reaproveita o pool entre recarregamentos do `next dev` (HMR).
@@ -6,12 +8,10 @@ const globalForPg = globalThis as unknown as { __chamaaiPool?: Pool }
 
 export function getPool(): Pool {
   if (!globalForPg.__chamaaiPool) {
-    const pool = new Pool({
-      connectionString: getEnv().DATABASE_URL,
-      max: 10,
-      idleTimeoutMillis: 30_000,
-    })
+    const pool = new Pool(buildPoolConfig(getEnv().DATABASE_URL))
     pool.on('error', (err) => console.error('[pg] erro em conexão ociosa:', err))
+    // Na Vercel (Fluid compute) a instância pode ser congelada entre requisições: isto fecha as conexões ociosas antes.
+    if (process.env.VERCEL) attachDatabasePool(pool)
     globalForPg.__chamaaiPool = pool
   }
   return globalForPg.__chamaaiPool

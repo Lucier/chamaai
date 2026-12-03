@@ -50,12 +50,101 @@ npm run dev                 # http://localhost:3000
 Outros scripts: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.
 Criar outro admin: `npm run admin:create -- ana@exemplo.com "uma-senha-forte"`.
 
+## Produção: Vercel + Supabase
+
+O app roda na **Vercel** (funções serverless), com o **Postgres do Supabase** e as fotos no **Supabase Storage**. O Docker continua valendo
+para rodar tudo em uma máquina só; o que muda na nuvem é onde ficam o banco, as fotos e os contadores de tentativas.
+
+| O quê | Em Docker / dev | Na Vercel + Supabase |
+| ----- | --------------- | -------------------- |
+| Banco | container `db` | Postgres do Supabase, pelo **pooler em modo transação** (porta 6543) |
+| Fotos | volume `uploads` (`STORAGE_DRIVER=local`) | **bucket privado** `prestadores` (`STORAGE_DRIVER=supabase`, o padrão na Vercel) |
+| Limites de tentativas e bloqueio de e-mail inexistente | tabela `rate_limits` | a mesma (valem para todas as instâncias; um contador em memória não limitaria nada na Vercel) |
+| Migrações e criação do admin | serviço `migrate` | `npm run db:migrate`, `db:app-role` e `admin:create` **na sua máquina**, contra o Supabase |
+
+### 1. Supabase
+
+1. Crie o projeto. Escolha a região **perto da Vercel** (o padrão do `vercel.json` é `gru1`, São Paulo; para Supabase use *South America (São Paulo)*).
+   Se escolher outra região, troque `regions` no `vercel.json`: cada consulta é uma ida ao banco, e a distância pesa mais que qualquer otimização.
+2. Em **Connect**, copie as duas conexões (troque `[YOUR-PASSWORD]` pela senha do banco):
+   - **Session pooler** (porta 5432) → só para as migrações (`MIGRATE_DATABASE_URL`). Funciona em IPv4; a conexão direta (`db.<ref>.supabase.co`) só em IPv6.
+   - **Transaction pooler** (porta 6543) → para o app (`DATABASE_URL`).
+3. Baixe o certificado raiz em **Database → Settings → SSL Configuration → Download certificate**. Com ele o app **confere** o servidor (`DATABASE_SSL_CA`);
+   sem ele, a conexão é criptografada mas não verificada.
+4. O app **não usa** a API REST/GraphQL do Supabase (fala com o banco direto). Em **Settings → API** você pode desativar a *Data API* de vez. Mesmo que fique ligada,
+   a migração `0005` deixa as tabelas fechadas para ela (veja "Banco de dados").
+5. Chaves de API: em **Settings → API Keys**, copie a **secret key** (`sb_secret_…`, ou a `service_role` antiga). Ela é só do servidor.
+
+### 2. Migrar e criar o admin (da sua máquina)
+
+No `.env` local (nunca versionado), preencha:
+
+```bash
+MIGRATE_DATABASE_URL=postgres://postgres.<ref>:<senha>@aws-0-<regiao>.pooler.supabase.com:5432/postgres   # session pooler, usuário postgres
+APP_DB_PASSWORD=<saída de: openssl rand -hex 24>   # a senha que o app vai usar (guarde: vai para a Vercel)
+ADMIN_EMAIL=voce@exemplo.com
+ADMIN_PASSWORD=uma-senha-forte-de-10+-caracteres
+DATABASE_SSL_CA="-----BEGIN CERTIFICATE-----\nMIID...\n-----END CERTIFICATE-----"   # opcional, mas recomendado (veja abaixo)
+```
+
+O `.env` não executa comandos: para o certificado, gere o valor em uma linha só (com `\n` literais) e cole entre aspas:
+`awk 'NF { sub(/\r/, ""); printf "%s\\n", $0 }' prod-ca-2021.crt`.
+
+```bash
+npm ci
+npm run db:migrate      # tabelas, RLS, bucket privado "prestadores", tabela de limites
+npm run db:app-role     # cria o usuário restrito chamaai_app (sem DDL) e a política dele nas tabelas
+npm run admin:create    # cria o admin
+```
+
+`MIGRATE_DATABASE_URL`, quando existe, vale **só para esses scripts** (`scripts/migration-url.ts`): o app nunca roda com a conexão do dono.
+**Depois de cada migração nova, rode `npm run db:app-role` de novo** (as tabelas novas nascem com RLS ligado e o usuário do app só as enxerga depois disso).
+Confira em **Storage** que o bucket `prestadores` existe e é *privado*.
+
+### 3. Vercel
+
+Importe o repositório (framework Next.js, detectado sozinho; o `vercel.json` fixa `npm ci` e a região) e defina as variáveis de **Production**:
+
+| Variável | Valor |
+| -------- | ----- |
+| `DATABASE_URL` | transaction pooler com o usuário **do app**: `postgres://chamaai_app.<ref>:<APP_DB_PASSWORD>@aws-0-<regiao>.pooler.supabase.com:6543/postgres` (o `.<ref>` depois do usuário é exigido pelo pooler) |
+| `DATABASE_SSL_CA` | o certificado raiz em PEM (aceita colar com quebras de linha reais) |
+| `JWT_SECRET` | `openssl rand -base64 48` (≥ 32 caracteres) |
+| `SUPABASE_URL` | `https://<ref>.supabase.co` |
+| `SUPABASE_SERVICE_ROLE_KEY` | a secret key do Supabase (marque como *Sensitive*; **nunca** use o prefixo `NEXT_PUBLIC_`) |
+| `COOKIE_SECURE` | `true` |
+
+Não coloque na Vercel: `MIGRATE_DATABASE_URL`, `ADMIN_*`, `APP_DB_PASSWORD`, `POSTGRES_*` nem `UPLOAD_DIR` (o disco da Vercel é só de leitura). O padrão `TRUSTED_PROXY_HOPS=1`
+já serve: a Vercel sobrescreve `X-Forwarded-For` com o IP real do cliente. Faça o deploy e confira:
+
+```bash
+curl https://<seu-dominio>/api/health      # {"status":"ok"} = o app alcança o banco com o usuário restrito
+```
+
+Depois entre em `/admin` (o link não aparece no menu), faça um cadastro de teste com fotos e aprove-o: a foto deve aparecer na busca.
+
+### O que muda por rodar na Vercel
+
+- **Corpo de requisição de até 4,5 MB** (limite das funções da Vercel; acima disso ela responde `413` sem chamar o app). Por isso a foto que sobe tem teto de **1 MB**
+  (`MAX_PHOTO_BYTES`): o navegador já a reduz para 1280 px/JPEG, o pior caso medido (ruído puro) fica em ~0,85 MB e uma foto de verdade em 150–500 KB.
+  4 fotos + campos = no máximo ~4,3 MB, e `src/lib/limits.test.ts` falha se alguém aumentar isso além do limite da Vercel.
+- **As fotos passam pelo app** (`/uploads/…` lê do bucket privado com a chave de servidor), porque a regra "só prestador aprovado aparece" mora no app. A resposta vai com
+  `s-maxage=3600`, então o cache da Vercel absorve quase todas as visitas; uma foto de prestador recusado ou apagado pode continuar visível por até 1 h nesse cache.
+- **Conexões com o banco**: cada instância abre até 5 (`DB_POOL_MAX`) pelo pooler, e `@vercel/functions` fecha as ociosas antes de a instância congelar.
+- **Planos**: o plano Hobby da Vercel é só para uso não comercial; e projetos gratuitos do Supabase são **pausados após uma semana sem uso**. Confira os termos antes de publicar.
+
 ## Variáveis de ambiente
 
 | Variável            | Padrão        | Para quê                                                              |
 | ------------------- | ------------- | --------------------------------------------------------------------- |
 | `DATABASE_URL`      | —             | Conexão Postgres (o compose monta sozinho para o container `app`)     |
-| `UPLOAD_DIR`        | `./uploads`   | Pasta das fotos (`/data/uploads`, um volume, no Docker)               |
+| `UPLOAD_DIR`        | `./uploads`   | Pasta das fotos com `STORAGE_DRIVER=local` (`/data/uploads`, um volume, no Docker) |
+| `STORAGE_DRIVER`    | `local` (na Vercel: `supabase`) | Onde ficam as fotos: `local` (disco) ou `supabase` (bucket privado) |
+| `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` | — | Obrigatórias com `STORAGE_DRIVER=supabase`. A chave é de **servidor** (secret key `sb_secret_…` ou `service_role`) |
+| `SUPABASE_STORAGE_BUCKET` | `prestadores` | Nome do bucket privado (a migração `0005` cria o `prestadores`) |
+| `DATABASE_SSL` / `DATABASE_SSL_CA` | auto | `disable`, `require` (criptografa, não confere o certificado) ou `verify` (confere; use com `DATABASE_SSL_CA`, o certificado raiz em PEM). Sem valor: `require` para hosts `*.supabase.co/.com`, `verify` se houver CA, senão `disable`. O `sslmode` da URL é ignorado em favor destas |
+| `DB_POOL_MAX`       | `10` (na Vercel: `5`) | Conexões do app com o banco, por instância                |
+| `MIGRATE_DATABASE_URL` | —          | Só para `db:migrate`, `db:app-role`, `admin:create` e `db:seed`: conexão do **dono** das tabelas. Quando existe, esses scripts a usam no lugar de `DATABASE_URL` |
 | `COOKIE_SECURE`     | `false`       | **Use `true` em produção com HTTPS**, senão o login não é "secure"    |
 | `APP_DB_USER` / `APP_DB_PASSWORD` | `chamaai_app` / — | Usuário do banco que o **app** usa, sem poder de superusuário nem DDL (veja "Banco de dados"). A senha é obrigatória no compose: ≥ 16 caracteres entre letras, dígitos e `. _ ~ -` (ela vai numa URL). Gere com `openssl rand -hex 24` |
 | `TRUSTED_PROXY_HOPS` | `1`          | Quantos proxies de confiança ficam entre o cliente e o app (o Caddy do perfil `https` = 1; sem proxy = 0). Define de onde se lê o IP nos limites de tentativas |
@@ -160,10 +249,10 @@ passo de Android e iPhone). O Android exige tela de bloqueio configurada para ac
   cai depois de `SESSION_IDLE_HOURS` sem uso (`admin_sessions.last_seen_at`, regravado no máximo a cada 5 min).
 - **Revogação**: o JWT sozinho não basta. O banco guarda o *hash* do `jti` em `admin_sessions`; o logout apaga a linha e o mesmo token
   deixa de valer. `admins.token_version` invalida todos os tokens quando a senha muda.
-- **Força bruta**: 5 senhas erradas seguidas bloqueiam a conta por 15 min (no banco, sobrevive a reinício), além dos limites em memória
-  (10 tentativas por IP e 5 por e-mail+IP a cada 15 min). A tentativa é **reservada de forma atômica** (a linha do admin é travada com `FOR UPDATE` e a
+- **Força bruta**: 5 senhas erradas seguidas bloqueiam a conta por 15 min (no banco, sobrevive a reinício), além dos limites por requisição
+  (10 tentativas por IP e 5 por e-mail+IP a cada 15 min, na tabela `rate_limits`: valem para todas as instâncias e sobrevivem a reinício). A tentativa é **reservada de forma atômica** (a linha do admin é travada com `FOR UPDATE` e a
   falha é contada antes de conferir a senha): 50 requisições simultâneas não testam 50 senhas, só passam as 5 primeiras. Um e-mail que não existe também
-  bloqueia depois de 5 tentativas (`src/server/lockout.ts`), então a resposta não revela se o e-mail existe.
+  bloqueia depois de 5 tentativas (`src/server/lockout.ts`, também no banco: um contador por instância quase nunca chegaria a 5 na Vercel e entregaria quais e-mails existem), então a resposta não revela se o e-mail existe.
 - **Dono não fica trancado do lado de fora**: depois de um login bem-sucedido o navegador recebe o cookie `chamaai_trusted` (JWT de outra
   audiência, 30 dias, amarrado à versão da credencial). Com ele, o bloqueio por força bruta não impede o admin de entrar (ainda precisa da senha
   certa), então quem só descobriu o e-mail não consegue deixar o admin sem acesso. Trocar a senha invalida esse cookie. Se o bloqueio pegar o
@@ -202,6 +291,11 @@ só `SELECT/INSERT/UPDATE/DELETE` nas tabelas do app, sem criar/alterar/apagar t
 Tabelas de migrações futuras já nascem acessíveis (`ALTER DEFAULT PRIVILEGES`). Assim, uma injeção de SQL num dia ruim não vira controle do banco.
 Em `npm run dev` fora do Docker, `DATABASE_URL` pode continuar apontando para o superusuário.
 
+**RLS (Supabase).** O Supabase publica o schema `public` numa API REST aberta a quem tem a chave `anon` e dá a esses papéis acesso total às tabelas novas, o que
+exporia `admins` (hashes de senha) e `admin_sessions`. A migração `0005` liga **RLS em todas as tabelas** (sem política = negado) e, quando os papéis `anon`/`authenticated`
+existem, **tira as permissões deles**: duas trilhas independentes, e cada uma sozinha já bloqueia (testado). O dono das tabelas, que roda as migrações, dispensa RLS; o usuário do app
+ganha uma política `app_access` por tabela em `npm run db:app-role` (por isso rodá-lo de novo depois de migrações novas). Num Postgres comum a migração é inofensiva.
+
 ## Avaliações: anti-abuso
 
 "Uma por aparelho" depende de um cookie que o usuário apaga quando quer, então há travas que não dependem dele: no máximo 2 avaliações por IP para o
@@ -215,10 +309,10 @@ Nada que o usuário envia é aceito sem teto, em camadas (cada uma vale sozinha,
 | Camada | O que limita |
 | ------ | ------------ |
 | Navegador (`maxLength`, `src/lib/image.ts`) | Campos de texto no tamanho do schema; foto crua de até **30 MB** e **100 MP** (acima disso a aba travaria só para decodificar), reduzida para 1280 px antes de enviar |
-| Proxy HTTPS (`deploy/Caddyfile`) | `/api/cadastro`: corpo de até **10 MB**. Todo o resto do site: **256 KB**. O que passar leva `413` sem chegar ao Node |
-| Cadastro (`POST /api/cadastro`, `src/server/request.ts`) | Corpo de até **~8,4 MB** (`MAX_REGISTER_BODY_BYTES`). O `Content-Length` é conferido antes de ler, e a leitura também **conta os bytes reais** (o cabeçalho pode faltar ou mentir) e cancela a conexão ao passar do teto: nunca guarda mais que isso em memória |
+| Proxy HTTPS (`deploy/Caddyfile`) | `/api/cadastro`: corpo de até **5 MB**. Todo o resto do site: **256 KB**. O que passar leva `413` sem chegar ao Node. (Na Vercel quem faz esse papel é a plataforma: 4,5 MB por requisição.) |
+| Cadastro (`POST /api/cadastro`, `src/server/request.ts`) | Corpo de até **~4,3 MB** (`MAX_REGISTER_BODY_BYTES`, abaixo dos 4,5 MB da Vercel). O `Content-Length` é conferido antes de ler, e a leitura também **conta os bytes reais** (o cabeçalho pode faltar ou mentir) e cancela a conexão ao passar do teto: nunca guarda mais que isso em memória |
 | Server Actions (`bodySizeLimit`, `next.config.ts`) | **100 KB** em *toda* action (login, avaliação, orçamento; o Next só permite um limite para todas). O upload de fotos **não** é uma Server Action justamente para isso: se fosse, o teto de todas teria de ser de ~9 MB |
-| Servidor (`src/lib/schemas.ts`, `src/server/uploads.ts`) | Cada campo de texto tem teto (nome 80, cidade/bairro 60, descrição/detalhes 1000, comentário 500, e-mail 254, senha 72 bytes…) conferido antes de qualquer outro processamento; **4 fotos** de até **2 MB**, conferidas todas *antes* de decodificar a primeira; ~16 MP por foto |
+| Servidor (`src/lib/schemas.ts`, `src/server/uploads.ts`) | Cada campo de texto tem teto (nome 80, cidade/bairro 60, descrição/detalhes 1000, comentário 500, e-mail 254, senha 72 bytes…) conferido antes de qualquer outro processamento; **4 fotos** de até **1 MB**, conferidas todas *antes* de decodificar a primeira; ~16 MP por foto |
 | Banco (`CHECK` em `db/migrations`) | Os mesmos tetos dos textos gravados (nome, cidade, descrição, avaliação, orçamento), caso algo escape da aplicação |
 
 Como o cadastro é uma rota comum, ele **não ganha de graça** a proteção contra CSRF que o Next dá às Server Actions: `POST /api/cadastro` confere sozinho
@@ -226,7 +320,7 @@ que o `Origin` é o próprio site (`isSameOrigin`, mesma regra do Next: `X-Forwa
 de 5 cadastros por hora por IP **antes** de ler o corpo, e usa o status HTTP para dizer o tipo de falha (`403`, `413`, `415`, `422`, `429`).
 
 Se você mudar `MAX_PHOTOS`/`MAX_PHOTO_BYTES` (`src/lib/constants.ts`), os `max_size` do Caddy precisam acompanhar (o do cadastro sempre maior que
-`MAX_REGISTER_BODY_BYTES`, o dos demais caminhos maior que o `bodySizeLimit`): `src/lib/limits.test.ts` falha quando eles ficam incoerentes.
+`MAX_REGISTER_BODY_BYTES` e abaixo de 4,5 MB, o dos demais caminhos maior que o `bodySizeLimit`): `src/lib/limits.test.ts` falha quando eles ficam incoerentes.
 
 ## O que mudou em relação ao protótipo
 
@@ -235,10 +329,11 @@ O Supabase fazia três trabalhos que agora são do código:
 - **Auth do admin** → tabelas `admins` / `admin_sessions`. Veja a seção abaixo.
 - **RLS** → regras em `src/actions/*` e `src/server/*`: o público só enxerga prestadores `approved`; só admin altera/exclui;
   avaliação e orçamento só para prestador aprovado; toda Server Action (e o `POST /api/cadastro`) valida a entrada com Zod, e as de admin checam a sessão.
-- **Storage** → fotos em `UPLOAD_DIR`, servidas por `/uploads/[...path]`. O servidor confere o formato pelos *bytes* (JPEG/PNG/WebP), limita a 2 MB por
+- **Storage** → fotos em `UPLOAD_DIR` (Docker/dev) ou num bucket privado do Supabase Storage (produção; veja `src/server/storage.ts`), servidas por `/uploads/[...path]`. O servidor confere o formato pelos *bytes* (JPEG/PNG/WebP), limita a 1 MB por
   foto/4 fotos e bloqueia path traversal, e **reencoda cada foto com o `sharp`**: o que é gravado é sempre uma imagem íntegra, sem EXIF/GPS e sem bytes escondidos
   depois dela, com no máximo ~16 megapixels (contra "bomba de descompressão"). Só as fotos de prestadores **aprovados** são públicas (as de cadastros pendentes,
   recusados ou pausados só abrem para o admin) e o cache é de 1 h, para uma foto removida não ficar um ano em cache.
+  O bucket nunca é público: ninguém chega à foto sem passar por essa checagem.
 
 Outras mudanças:
 
@@ -273,10 +368,11 @@ npm run lint:fix      # ESLint com correção automática (também formata)
 
 ```
 db/migrations/        SQL versionado (tabela schema_migrations controla o que já rodou)
-scripts/              migrate, db-app-role, seed, create-admin (rodam com tsx; também dentro do Docker)
+scripts/              migrate, db-app-role, seed, create-admin (rodam com tsx; também dentro do Docker); migration-url.ts aplica MIGRATE_DATABASE_URL
+vercel.json           região e `npm ci` do deploy na Vercel
 src/app/              rotas (page/layout), @modal (modal interceptado), /uploads, /api/health, /api/cadastro
 src/actions/          Server Actions (mutations): engagement, admin (o cadastro é a rota /api/cadastro)
-src/server/           db, auth, queries, mutations, uploads, rate-limit, request (só no servidor)
+src/server/           db (+ db-config: SSL/pool), auth, queries, mutations, uploads (+ storage: disco ou Supabase), rate-limit, lockout, request (só no servidor)
 src/lib/              constantes, formatação, schemas Zod, URL da busca (compartilhado cliente/servidor)
 src/components/       ui/, layout/, search/, profile/, register/, admin/
 ```
@@ -284,9 +380,9 @@ src/components/       ui/, layout/, search/, profile/, register/, admin/
 ## Limitações conhecidas / próximos passos
 
 - **Sem paginação**: a busca lista todos os aprovados (igual ao protótipo). Com centenas de prestadores, pagine em `searchProviders`.
-- **Rate limit em memória**: vale por instância e zera ao reiniciar. Com mais de uma réplica, troque por um limitador compartilhado (Redis/Postgres).
+- **Limites de tentativas no Postgres**: cada checagem é uma consulta ao banco (janela fixa por chave). Só a **busca** usa um limitador em memória, por instância, porque acontece a cada tecla; ela é um freio de custo, não de abuso (para freio de verdade, use as regras de rate limit do Firewall da Vercel).
 - **Avaliações sem moderação prévia**: entram publicadas na hora (há as travas de abuso acima). Aprovar antes de publicar exigiria status na tabela `reviews` e uma aba no painel.
-- **Fotos em disco local**: com várias réplicas, use volume compartilhado ou um storage S3-compatível.
+- **Fotos**: com `STORAGE_DRIVER=local` ficam em disco (uma máquina só). Em escala, use o driver `supabase`, ou um bucket público + CDN para as fotos de aprovados (hoje elas passam pelo app para respeitar a aprovação).
 - Sem recuperação de senha do admin por e-mail (use `npm run admin:create` com o servidor em mãos).
 - O WhatsApp do prestador e o telefone do cliente no orçamento não são verificados por código (SMS/WhatsApp exigiria um serviço externo).
 - O EXIF das fotos é removido no servidor depois de aplicar a orientação; fotos enviadas direto à action (sem passar pelo navegador) perdem só a metadata, não a rotação.

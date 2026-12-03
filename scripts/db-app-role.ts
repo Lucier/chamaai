@@ -8,8 +8,14 @@
  * não é superusuário e não enxerga `schema_migrations`. Migrações e `admin:create` continuam com o superusuário.
  *
  * Idempotente: pode rodar a cada subida (o compose roda depois de `db:migrate`). Sem APP_DB_PASSWORD, não faz nada.
- * Tabelas criadas por migrações futuras já nascem com o mesmo acesso (ALTER DEFAULT PRIVILEGES).
+ * Tabelas criadas por migrações futuras já nascem com o mesmo acesso (ALTER DEFAULT PRIVILEGES) — mas, como as
+ * migrações ligam RLS em todas as tabelas (0005), rode este script de novo depois de cada `db:migrate` para o usuário
+ * do app ganhar a política das tabelas novas.
+ *
+ * No Supabase: rode com a conexão do dono (usuário `postgres`, pooler em modo sessão ou conexão direta; veja
+ * MIGRATE_DATABASE_URL no README). O app depois se conecta pelo pooler como `<APP_DB_USER>.<ref-do-projeto>`.
  */
+import './migration-url'
 import { closePool, getPool } from '../src/server/db'
 
 /** Nome do usuário: minúsculas/dígitos/_ — vira identificador SQL entre aspas sem precisar de escape. */
@@ -55,6 +61,16 @@ async function main() {
       `select to_regclass('public.schema_migrations') is not null as ok`,
     )
     if (mig[0]!.ok) await client.query(`revoke all on table public.schema_migrations from ${role}`)
+    // As migrações ligam RLS: sem política, nem o usuário do app enxerga as tabelas. Esta política libera SÓ ele
+    // (anon/authenticated do Supabase continuam sem nada). O PostgreSQL substitui a política se ela já existir.
+    const { rows: tables } = await client.query<{ tablename: string }>(
+      `select tablename from pg_tables where schemaname = 'public' and tablename <> 'schema_migrations' order by 1`,
+    )
+    for (const { tablename } of tables) {
+      const table = `public."${tablename.replaceAll('"', '""')}"`
+      await client.query(`drop policy if exists app_access on ${table}`)
+      await client.query(`create policy app_access on ${table} for all to ${role} using (true) with check (true)`)
+    }
     // Tabelas que migrações FUTURAS criarem (como o usuário atual) já nascem acessíveis ao app.
     await client.query(
       `alter default privileges in schema public grant select, insert, update, delete on tables to ${role}`,

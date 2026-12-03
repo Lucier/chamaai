@@ -11,7 +11,7 @@
 :8443 {
 	tls /certs/server.crt /certs/server.key
 	encode zstd gzip
-	# Corpo grande só no cadastro (4 fotos de 2 MB, ~8,4 MB): lá o teto é 10 MB. Em TODO o resto do site (Server Actions
+	# Corpo grande só no cadastro (4 fotos de 1 MB, ~4,3 MB): lá o teto é 5 MB. Em TODO o resto do site (Server Actions
 	# de login, avaliação e orçamento) são poucos KB, então o teto é 256 KB. Quem passar leva 413 aqui na borda, sem o
 	# Node receber nada. O limite exato de cada um é do próprio app (MAX_REGISTER_BODY_BYTES e o `bodySizeLimit` de
 	# 100 KB em next.config.ts); os daqui só precisam ser um pouco maiores, para não cortar um envio válido.
@@ -19,7 +19,7 @@
 	@cadastro path /api/cadastro
 	@outros not path /api/cadastro
 	request_body @cadastro {
-		max_size 10MB
+		max_size 5MB
 	}
 	request_body @outros {
 		max_size 256KB

@@ -1,13 +1,11 @@
-import { mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
-import path from 'node:path'
 import sharp from 'sharp'
 import { MAX_PHOTO_BYTES, MAX_PHOTOS } from '@/lib/constants'
-import { getEnv } from './env'
+import { EXT_MIME, getStorage, type Ext } from './storage'
+
+// A chave (prestadores/<id>/<arquivo>) e o lugar onde a foto fica (disco ou Supabase) estão em storage.ts.
+export { resolveUploadPath, uploadProviderId } from './storage'
 
 export class UploadError extends Error {}
-
-const EXT_MIME = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' } as const
-type Ext = keyof typeof EXT_MIME
 
 /** Identifica o formato pelos primeiros bytes (não confia no nome nem no Content-Type enviados). */
 export function sniffImage(buf: Buffer): Ext | null {
@@ -67,11 +65,11 @@ export function checkPhotoFiles(files: readonly { size: number }[]): string | nu
 /** URL pública de uma foto a partir da chave guardada no banco. */
 export const photoUrl = (key: string) => `/uploads/${key}`
 
-/** Grava as fotos e devolve as chaves (relativas a UPLOAD_DIR). Em caso de erro, apaga o que já gravou. */
+/** Grava as fotos e devolve as chaves (prestadores/<id>/<n>-<hora>.<ext>). Em caso de erro, apaga o que já gravou. */
 export async function savePhotos(providerId: string, files: File[]): Promise<string[]> {
   const problem = checkPhotoFiles(files)
   if (problem) throw new UploadError(problem)
-  const root = getEnv().UPLOAD_DIR
+  const storage = getStorage()
   const keys: string[] = []
   try {
     for (const [i, file] of files.entries()) {
@@ -79,9 +77,7 @@ export async function savePhotos(providerId: string, files: File[]): Promise<str
       const clean = await sanitizeImage(buf)
       if (!clean) throw new UploadError('Foto muito grande ou em formato não aceito.')
       const key = `prestadores/${providerId}/${i + 1}-${Date.now()}.${clean.ext}`
-      const target = path.join(root, key)
-      await mkdir(/*turbopackIgnore: true*/ path.dirname(target), { recursive: true })
-      await writeFile(/*turbopackIgnore: true*/ target, clean.data, { flag: 'wx' })
+      await storage.put(key, clean.data, EXT_MIME[clean.ext])
       keys.push(key)
     }
     return keys
@@ -92,45 +88,11 @@ export async function savePhotos(providerId: string, files: File[]): Promise<str
 }
 
 export async function removePhotos(keys: string[]): Promise<void> {
-  const root = getEnv().UPLOAD_DIR
-  const dirs = new Set<string>()
-  for (const key of keys) {
-    const file = resolveUploadPath(key)
-    if (!file) continue
-    await rm(/*turbopackIgnore: true*/ file, { force: true }).catch((e) =>
-      console.warn('[uploads] não removeu', key, e),
-    )
-    dirs.add(path.dirname(file))
-  }
-  for (const dir of dirs) {
-    // rmdir só remove pasta vazia (e falha em silêncio se ainda houver algo dentro)
-    if (dir !== root) await rmdir(/*turbopackIgnore: true*/ dir).catch(() => undefined)
-  }
-}
-
-const KEY_RE =
-  /^prestadores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/[A-Za-z0-9._-]+\.(jpg|png|webp)$/
-
-/** Id do prestador dono da foto (a chave tem o formato prestadores/<uuid>/<arquivo>), ou null se a chave for inválida. */
-export function uploadProviderId(key: string): string | null {
-  return KEY_RE.exec(key)?.[1] ?? null
-}
-
-/** Converte uma chave em caminho de arquivo, ou null se for inválida / tentar sair da pasta. */
-export function resolveUploadPath(key: string): string | null {
-  if (!KEY_RE.test(key) || key.includes('..')) return null
-  const root = getEnv().UPLOAD_DIR
-  const full = path.resolve(root, key)
-  return full.startsWith(root + path.sep) ? full : null
+  await getStorage()
+    .remove(keys)
+    .catch((e) => console.warn('[uploads] não removeu', keys, e))
 }
 
 export async function readUpload(key: string): Promise<{ data: Buffer; contentType: string } | null> {
-  const file = resolveUploadPath(key)
-  if (!file) return null
-  try {
-    const ext = path.extname(file).slice(1) as Ext
-    return { data: await readFile(/*turbopackIgnore: true*/ file), contentType: EXT_MIME[ext] }
-  } catch {
-    return null
-  }
+  return getStorage().get(key)
 }

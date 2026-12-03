@@ -1,7 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import config from '../../next.config'
-import { MAX_PHOTO_BYTES, MAX_PHOTO_PICK_BYTES, MAX_PHOTOS, MAX_REGISTER_BODY_BYTES } from './constants'
+import {
+  MAX_PHOTO_BYTES,
+  MAX_PHOTO_PICK_BYTES,
+  MAX_PHOTOS,
+  MAX_REGISTER_BODY_BYTES,
+  VERCEL_BODY_LIMIT_BYTES,
+} from './constants'
 
 /* Os limites de envio vivem em lugares que precisam andar juntos: as constantes das fotos, o limite do cadastro
    (POST /api/cadastro), o `bodySizeLimit` das Server Actions (next.config.ts) e os `max_size` do proxy
@@ -36,6 +42,15 @@ describe('limite do cadastro (POST /api/cadastro)', () => {
   })
   it('o max_size do Caddy para /api/cadastro é um pouco maior (o app dá a resposta precisa)', () => {
     expect(caddyMax('cadastro', 'MB')).toBeGreaterThan(MAX_REGISTER_BODY_BYTES)
+  })
+})
+
+describe('limite de corpo das funções da Vercel', () => {
+  it('o cadastro com todas as fotos cabe em UMA requisição (acima de 4,5 MB a Vercel responde 413 antes do app)', () => {
+    expect(MAX_REGISTER_BODY_BYTES).toBeLessThan(VERCEL_BODY_LIMIT_BYTES)
+  })
+  it('o proxy do Docker (Caddy) não é mais folgado que a Vercel por engano: também fica abaixo de 5 MB', () => {
+    expect(caddyMax('cadastro', 'MB')).toBeLessThanOrEqual(5_000_000)
   })
 })
 

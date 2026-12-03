@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import sharp from 'sharp'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { MAX_PHOTO_BYTES } from '@/lib/constants'
 
 beforeAll(() => {
   process.env.DATABASE_URL = 'postgres://x:x@localhost:5432/x'
@@ -57,7 +58,7 @@ describe('sanitizeImage: reencoda a foto no servidor', () => {
     const { sanitizeImage, MAX_PHOTO_PIXELS } = await import('./uploads')
     const side = Math.ceil(Math.sqrt(MAX_PHOTO_PIXELS)) + 100
     const bomb = await sharp(solid(side, side)).png({ compressionLevel: 9 }).toBuffer()
-    expect(bomb.length).toBeLessThan(2 * 1024 * 1024) // cabe no limite de 2 MB de upload...
+    expect(bomb.length).toBeLessThan(MAX_PHOTO_BYTES) // cabe no limite de upload...
     expect(await sanitizeImage(bomb)).toBeNull() // ...mas explodiria na memória
   })
 
@@ -112,27 +113,31 @@ describe('limites de quantidade e tamanho das fotos', () => {
   const MB = 1024 * 1024
   const fake = (bytes: number) => ({ size: bytes })
 
-  it('checkPhotoFiles aceita até 4 fotos de até 2 MB (exatamente no teto)', async () => {
+  it('checkPhotoFiles aceita até 4 fotos no tamanho máximo (exatamente no teto)', async () => {
     const { checkPhotoFiles } = await import('./uploads')
     expect(checkPhotoFiles([])).toBeNull()
-    expect(checkPhotoFiles([fake(2 * MB), fake(2 * MB), fake(2 * MB), fake(2 * MB)])).toBeNull()
+    expect(
+      checkPhotoFiles([fake(MAX_PHOTO_BYTES), fake(MAX_PHOTO_BYTES), fake(MAX_PHOTO_BYTES), fake(MAX_PHOTO_BYTES)]),
+    ).toBeNull()
   })
 
-  it('checkPhotoFiles recusa a quinta foto e qualquer foto acima de 2 MB, em qualquer posição', async () => {
+  it('checkPhotoFiles recusa a quinta foto e qualquer foto acima do tamanho máximo, em qualquer posição', async () => {
     const { checkPhotoFiles } = await import('./uploads')
     expect(checkPhotoFiles(Array.from({ length: 5 }, () => fake(1)))).toMatch(/Máximo de 4 fotos/)
-    expect(checkPhotoFiles([fake(2 * MB + 1)])).toMatch(/no máximo 2 MB/)
-    expect(checkPhotoFiles([fake(10), fake(10), fake(2 * MB + 1)])).toMatch(/no máximo 2 MB/)
+    expect(checkPhotoFiles([fake(MAX_PHOTO_BYTES + 1)])).toMatch(new RegExp(`no máximo ${MAX_PHOTO_BYTES / MB} MB`))
+    expect(checkPhotoFiles([fake(10), fake(10), fake(MAX_PHOTO_BYTES + 1)])).toMatch(
+      new RegExp(`no máximo ${MAX_PHOTO_BYTES / MB} MB`),
+    )
   })
 
   it('savePhotos recusa o lote inteiro e não grava nada se uma das fotos passa do limite', async () => {
     const { savePhotos, UploadError } = await import('./uploads')
     const ok = new File([new Uint8Array(await sharp(solid(32, 32)).jpeg().toBuffer())], 'ok.jpg')
-    const gigante = new File([new Uint8Array(2 * MB + 1)], 'gigante.jpg')
+    const gigante = new File([new Uint8Array(MAX_PHOTO_BYTES + 1)], 'gigante.jpg')
     const id = randomUUID()
     const err = await savePhotos(id, [ok, gigante]).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(UploadError)
-    expect((err as Error).message).toMatch(/no máximo 2 MB/)
+    expect((err as Error).message).toMatch(new RegExp(`no máximo ${MAX_PHOTO_BYTES / MB} MB`))
     expect(existsSync(path.join(process.env.UPLOAD_DIR!, 'prestadores', id))).toBe(false)
   })
 

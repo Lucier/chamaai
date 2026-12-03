@@ -1,0 +1,10 @@
+# Só vale para `vercel deploy` pela CLI (o deploy via Git usa só o que está commitado).
+.env
+.env.*
+!.env.example
+certs
+uploads
+legacy
+deploy
+pnpm-lock.yaml
+pnpm-workspace.yaml

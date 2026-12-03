@@ -1,6 +1,7 @@
 /* Aplica db/migrations/*.sql em ordem, uma única vez cada, de forma segura contra execuções concorrentes. */
 import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
+import './migration-url'
 import { closePool, getPool } from '../src/server/db'
 
 const LOCK_ID = 727_001 // qualquer inteiro fixo; evita duas migrações simultâneas

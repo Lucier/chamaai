@@ -1,8 +1,9 @@
 import type { NextConfig } from 'next'
 
 const config: NextConfig = {
-  // Gera .next/standalone: imagem Docker enxuta, sem node_modules completo.
-  output: 'standalone',
+  // Gera .next/standalone: imagem Docker enxuta, sem node_modules completo. Na Vercel (que define VERCEL no build)
+  // não se usa: ela monta as funções por conta própria.
+  output: process.env.VERCEL ? undefined : 'standalone',
   // O rastreador de arquivos arrasta o código-fonte de src/server para a imagem; ele já está compilado em .next.
   outputFileTracingExcludes: { '/*': ['./src/**/*'] },
   poweredByHeader: false,

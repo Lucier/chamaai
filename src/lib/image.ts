@@ -44,7 +44,9 @@ export async function compressImage(file: File, maxSide = 1280, quality = 0.8): 
 
     const blob = await toJpeg(canvas, quality)
     if (!blob) throw new Error(FAILED)
-    // Com 1280 px o pior caso (ruído puro) fica em ~1 MB, então isto só protege contra mudar maxSide/quality sem rever o teto.
+    // Medido: com 1280 px e qualidade 0,8, o pior caso (ruído puro, imagem quadrada) fica em ~0,85 MiB, sob o teto de
+    // 1 MiB; uma foto de verdade fica em 150–500 KB. Então não há "segunda tentativa": isto só protege contra mudar
+    // maxSide/quality sem rever o teto (que existe para o cadastro caber nos 4,5 MB de uma requisição da Vercel).
     if (blob.size > MAX_PHOTO_BYTES) {
       throw new Error(`Não consegui deixar esta foto abaixo de ${MAX_PHOTO_BYTES / MB} MB.`)
     }

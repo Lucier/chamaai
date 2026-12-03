@@ -12,6 +12,7 @@
  * não a cumpre continua entrando — só gera um aviso —, para uma regra nova não trancar ninguém.
  */
 import { z } from 'zod'
+import './migration-url'
 import { adminCredentialsSchema } from '../src/lib/schemas'
 import { closePool, query, queryOne } from '../src/server/db'
 import { hashPassword, needsRehash, verifyPassword } from '../src/server/password'

@@ -88,36 +88,66 @@ describe('isSecureTransport', () => {
 
 /* ---------------- Limitador ---------------- */
 
-describe('rateLimit', () => {
+describe('rateLimitLocal (memória, só para a busca)', () => {
   afterEach(() => vi.useRealTimers())
 
   it('barra depois do limite, por chave, e libera quando a janela passa', async () => {
     vi.useFakeTimers()
-    const { rateLimit } = await import('./rate-limit')
-    expect(rateLimit('t1:a', 2, 1000)).toBe(true)
-    expect(rateLimit('t1:a', 2, 1000)).toBe(true)
-    expect(rateLimit('t1:a', 2, 1000)).toBe(false)
-    expect(rateLimit('t1:b', 2, 1000)).toBe(true) // outra chave não é afetada
+    const { rateLimitLocal } = await import('./rate-limit')
+    expect(rateLimitLocal('t1:a', 2, 1000)).toBe(true)
+    expect(rateLimitLocal('t1:a', 2, 1000)).toBe(true)
+    expect(rateLimitLocal('t1:a', 2, 1000)).toBe(false)
+    expect(rateLimitLocal('t1:b', 2, 1000)).toBe(true) // outra chave não é afetada
     vi.advanceTimersByTime(1001)
-    expect(rateLimit('t1:a', 2, 1000)).toBe(true)
+    expect(rateLimitLocal('t1:a', 2, 1000)).toBe(true)
   })
 
   it('a limpeza respeita a janela de CADA chave: um limite de 24 h não é apagado por limites de 1 min', async () => {
     vi.useFakeTimers()
-    const { rateLimit } = await import('./rate-limit')
-    expect(rateLimit('t2:longo', 1, 24 * 3_600_000)).toBe(true)
-    for (let i = 0; i < 10_000; i++) rateLimit(`t2:curto-a-${i}`, 1, 60_000)
+    const { rateLimitLocal } = await import('./rate-limit')
+    expect(rateLimitLocal('t2:longo', 1, 24 * 3_600_000)).toBe(true)
+    for (let i = 0; i < 10_000; i++) rateLimitLocal(`t2:curto-a-${i}`, 1, 60_000)
     vi.advanceTimersByTime(120_000) // as chaves curtas vencem; a longa ainda vale
-    for (let i = 0; i < 10_100; i++) rateLimit(`t2:curto-b-${i}`, 1, 60_000) // passa do teto e dispara a limpeza
-    expect(rateLimit('t2:longo', 1, 24 * 3_600_000)).toBe(false)
+    for (let i = 0; i < 10_100; i++) rateLimitLocal(`t2:curto-b-${i}`, 1, 60_000) // passa do teto e dispara a limpeza
+    expect(rateLimitLocal('t2:longo', 1, 24 * 3_600_000)).toBe(false)
   })
 
   it('tem teto de memória: chaves novas sem parar não fazem o mapa crescer sem limite', async () => {
     vi.useFakeTimers()
-    const { rateLimit } = await import('./rate-limit')
-    for (let i = 0; i < 30_000; i++) rateLimit(`t3:${i}`, 1, 3_600_000)
+    const { rateLimitLocal } = await import('./rate-limit')
+    for (let i = 0; i < 30_000; i++) rateLimitLocal(`t3:${i}`, 1, 3_600_000)
     const g = globalThis as unknown as { __chamaaiRateLimit: Map<string, unknown> }
     expect(g.__chamaaiRateLimit.size).toBeLessThanOrEqual(20_000)
+  })
+})
+
+describe('rateLimit (Postgres, vale para todas as instâncias)', () => {
+  it('conta a tentativa numa única instrução atômica e deixa passar até o limite', async () => {
+    const { rateLimit } = await import('./rate-limit')
+    db.query.mockResolvedValueOnce([{ hits: 3 }])
+    expect(await rateLimit('login-ip:1.2.3.4', 3, 60_000)).toBe(true)
+    const [sql, params] = db.query.mock.calls[0]!
+    expect(String(sql)).toContain('on conflict (key) do update')
+    expect(params).toEqual(['login-ip:1.2.3.4', 60, 3]) // chave, janela em segundos, limite
+  })
+  it('barra quando passa do limite', async () => {
+    const { rateLimit } = await import('./rate-limit')
+    db.query.mockResolvedValueOnce([{ hits: 4 }])
+    expect(await rateLimit('k', 3, 1000)).toBe(false)
+  })
+  it('se o banco falhar, a exceção sobe (não libera sem limite)', async () => {
+    const { rateLimit } = await import('./rate-limit')
+    db.query.mockRejectedValueOnce(new Error('banco fora do ar'))
+    await expect(rateLimit('k', 3, 1000)).rejects.toThrow('banco fora do ar')
+  })
+  it('apaga as chaves vencidas de carona, no máximo a cada 10 minutos', async () => {
+    const { purgeExpiredThrottle } = await import('./rate-limit')
+    const t0 = Date.now() + 10 * 24 * 3_600_000 // longe de qualquer chamada anterior
+    db.query.mockClear()
+    await purgeExpiredThrottle(t0)
+    expect(String(db.query.mock.calls[0]![0])).toContain('delete from rate_limits')
+    expect(purgeExpiredThrottle(t0 + 9 * 60_000)).toBeNull()
+    expect(purgeExpiredThrottle(t0 + 10 * 60_000 + 1)).not.toBeNull()
   })
 })
 
@@ -225,7 +255,7 @@ describe('authenticate: bloqueio por força bruta', () => {
 
   it('e-mail inexistente também bloqueia após 5 tentativas (a resposta não revela se o e-mail existe)', async () => {
     const { authenticate } = await import('./auth')
-    client.query.mockResolvedValue({ rows: [] }) // nenhum admin com esse e-mail
+    fakeThrottleTable() // nenhum admin com esse e-mail; o contador de inexistentes fica nesta tabela de mentira
     const run = async (email: string, times: number) => {
       const out: string[] = []
       for (let i = 0; i < times; i++) {
@@ -249,23 +279,75 @@ describe('authenticate: bloqueio por força bruta', () => {
   }, 20_000)
 })
 
-/* ---------------- Contador de e-mail inexistente ---------------- */
+/* ---------------- Contador de e-mail inexistente (no banco) ---------------- */
 
-describe('createAttemptTracker', () => {
-  it('imita o bloqueio real: 5 tentativas, depois bloqueado pelo tempo todo, depois tentativas novas', async () => {
-    const { createAttemptTracker } = await import('./lockout')
-    const t = createAttemptTracker({ max: 5, lockMs: 900_000 })
-    const out = Array.from({ length: 7 }, () => t.attempt('a@x.com', 1_000))
-    expect(out).toEqual(['allowed', 'allowed', 'allowed', 'allowed', 'allowed', 'locked', 'locked'])
-    expect(t.attempt('a@x.com', 1_000 + 899_999)).toBe('locked')
-    expect(t.attempt('a@x.com', 1_000 + 900_000)).toBe('allowed') // passou o bloqueio
-    expect(t.attempt('b@x.com', 1_000)).toBe('allowed') // outra chave não é afetada
+/** Faz de conta da tabela rate_limits: interpreta as três instruções de lockout.ts, com relógio controlado. */
+function fakeThrottleTable() {
+  const rows = new Map<string, { hits: number; resetAt: number }>()
+  const clock = { now: 1_000_000 }
+  client.query.mockImplementation(async (sql: string, params: unknown[] = []) => {
+    const text = String(sql)
+    const key = params[0] as string
+    if (text.includes('from admins')) return { rows: [] } // nenhum admin com esse e-mail
+    if (text.includes('insert into rate_limits')) {
+      if (!rows.has(key)) rows.set(key, { hits: 0, resetAt: clock.now })
+      return { rows: [] }
+    }
+    if (text.includes('select hits')) {
+      const r = rows.get(key)
+      return { rows: r ? [{ hits: r.hits, live: r.resetAt > clock.now }] : [] }
+    }
+    if (text.includes('update rate_limits')) {
+      rows.set(key, { hits: params[1] as number, resetAt: clock.now + (params[2] as number) * 1000 })
+      return { rows: [] }
+    }
+    throw new Error(`SQL inesperado: ${text}`)
   })
-  it('tem teto de chaves', async () => {
-    const { createAttemptTracker } = await import('./lockout')
-    const t = createAttemptTracker({ max: 5, lockMs: 1000, maxKeys: 100 })
-    for (let i = 0; i < 1_000; i++) t.attempt(`k${i}`)
-    expect(t.size()).toBeLessThanOrEqual(100)
+  return { rows, clock }
+}
+
+describe('attemptUnknownEmail', () => {
+  const opts = { max: 5, lockMs: 900_000 }
+
+  it('imita o bloqueio real: 5 tentativas, depois bloqueado pelo tempo todo, depois tentativas novas', async () => {
+    const { attemptUnknownEmail } = await import('./lockout')
+    const { clock } = fakeThrottleTable()
+    const out: string[] = []
+    for (let i = 0; i < 7; i++) out.push(await attemptUnknownEmail('a@x.com', opts))
+    expect(out).toEqual(['allowed', 'allowed', 'allowed', 'allowed', 'allowed', 'locked', 'locked'])
+    clock.now += 899_999
+    expect(await attemptUnknownEmail('a@x.com', opts)).toBe('locked')
+    clock.now += 1 // passou o bloqueio
+    expect(await attemptUnknownEmail('a@x.com', opts)).toBe('allowed')
+    expect(await attemptUnknownEmail('b@x.com', opts)).toBe('allowed') // outra chave não é afetada
+  })
+
+  it('a tentativa que encontra o e-mail bloqueado não conta nem estende o bloqueio', async () => {
+    const { attemptUnknownEmail } = await import('./lockout')
+    const { rows, clock } = fakeThrottleTable()
+    for (let i = 0; i < 5; i++) await attemptUnknownEmail('a@x.com', opts)
+    const lockedUntil = rows.get('unknown-email:a@x.com')!.resetAt
+    clock.now += 60_000
+    expect(await attemptUnknownEmail('a@x.com', opts)).toBe('locked')
+    expect(rows.get('unknown-email:a@x.com')!.resetAt).toBe(lockedUntil)
+  })
+
+  it('esquece um e-mail parado por muito tempo (a tabela não cresce para sempre)', async () => {
+    const { attemptUnknownEmail, IDLE_FORGET_MS } = await import('./lockout')
+    const { clock } = fakeThrottleTable()
+    for (let i = 0; i < 4; i++) await attemptUnknownEmail('a@x.com', opts)
+    clock.now += IDLE_FORGET_MS + 1
+    // Recomeça do zero: precisa de mais 5 tentativas para bloquear.
+    const out: string[] = []
+    for (let i = 0; i < 6; i++) out.push(await attemptUnknownEmail('a@x.com', opts))
+    expect(out).toEqual(['allowed', 'allowed', 'allowed', 'allowed', 'allowed', 'locked'])
+  })
+
+  it('a leitura trava a linha (FOR UPDATE): tentativas simultâneas não furam a contagem', async () => {
+    const { attemptUnknownEmail } = await import('./lockout')
+    fakeThrottleTable()
+    await attemptUnknownEmail('a@x.com', opts)
+    expect(client.query.mock.calls.some((c) => /select hits.*for update/s.test(String(c[0])))).toBe(true)
   })
 })
 

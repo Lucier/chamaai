@@ -29,12 +29,12 @@ export async function login(input: unknown): Promise<ActionResult> {
   if (!parsed.success) {
     return { ok: false, message: 'Confira os campos.', fieldErrors: firstErrors(parsed.error) }
   }
-  // 10 tentativas / 15 min por IP e 5 por e-mail+IP (em memória); a conta ainda trava no banco após 5 erros seguidos.
+  // 10 tentativas / 15 min por IP e 5 por e-mail+IP (no banco, valem para todas as instâncias); a conta ainda trava no banco após 5 erros seguidos.
   // O limite por e-mail é POR IP de propósito: um limite global por e-mail deixaria qualquer um trancar o admin.
   const ip = await clientIp()
   if (
-    !rateLimit(`login-ip:${ip}`, 10, 15 * 60_000) ||
-    !rateLimit(`login-email-ip:${ip}:${parsed.data.email}`, 5, 15 * 60_000)
+    !(await rateLimit(`login-ip:${ip}`, 10, 15 * 60_000)) ||
+    !(await rateLimit(`login-email-ip:${ip}:${parsed.data.email}`, 5, 15 * 60_000))
   ) {
     return { ok: false, message: TOO_MANY }
   }
@@ -81,8 +81,8 @@ export async function changePassword(input: unknown): Promise<ActionResult> {
 
   // Quem tem uma sessão roubada não pode ficar adivinhando a senha atual: poucas tentativas por admin e por IP.
   if (
-    !rateLimit(`chpw-admin:${admin.id}`, 5, 15 * 60_000) ||
-    !rateLimit(`chpw-ip:${await clientIp()}`, 10, 15 * 60_000)
+    !(await rateLimit(`chpw-admin:${admin.id}`, 5, 15 * 60_000)) ||
+    !(await rateLimit(`chpw-ip:${await clientIp()}`, 10, 15 * 60_000))
   ) {
     return { ok: false, message: TOO_MANY }
   }

@@ -13,14 +13,15 @@ import { clientIp, rateLimit, TOO_MANY } from '@/server/rate-limit'
  */
 export async function submitReview(input: unknown): Promise<ActionResult> {
   const ip = await clientIp()
-  if (!rateLimit(`review:${ip}`, 10, 60 * 60_000)) return { ok: false, message: TOO_MANY }
+  if (!(await rateLimit(`review:${ip}`, 10, 60 * 60_000))) return { ok: false, message: TOO_MANY }
 
   const parsed = reviewSchema.safeParse(input)
   if (!parsed.success) {
     return { ok: false, message: 'Confira os campos.', fieldErrors: firstErrors(parsed.error) }
   }
   // Mesma pessoa/rede avaliando o mesmo prestador de novo e de novo (limpando o cookie entre uma e outra).
-  if (!rateLimit(`review:${ip}:${parsed.data.providerId}`, 2, 24 * 60 * 60_000)) return { ok: false, message: TOO_MANY }
+  if (!(await rateLimit(`review:${ip}:${parsed.data.providerId}`, 2, 24 * 60 * 60_000)))
+    return { ok: false, message: TOO_MANY }
   try {
     const result = await insertReview({ ...parsed.data, deviceId: await getOrCreateDeviceId() })
     if (result === 'duplicate') return { ok: false, message: 'Você já avaliou este prestador neste aparelho.' }
@@ -38,7 +39,7 @@ export async function submitReview(input: unknown): Promise<ActionResult> {
 
 /** Guarda a cópia do pedido de orçamento (o envio em si acontece no WhatsApp, pelo navegador). */
 export async function submitQuote(input: unknown): Promise<ActionResult> {
-  if (!rateLimit(`quote:${await clientIp()}`, 20, 60 * 60_000)) return { ok: false, message: TOO_MANY }
+  if (!(await rateLimit(`quote:${await clientIp()}`, 20, 60 * 60_000))) return { ok: false, message: TOO_MANY }
 
   const parsed = quoteSchema.safeParse(input)
   if (!parsed.success) {
