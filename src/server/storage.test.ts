@@ -215,6 +215,17 @@ describe('escolha do driver', () => {
     expect(() => getStorage()).toThrow(/SUPABASE_SERVICE_ROLE_KEY/)
   })
 
+  it('removePhotos nunca lança, nem com o Storage mal configurado (roda dentro do tratamento de erro do cadastro)', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    process.env.STORAGE_DRIVER = 'supabase' // sem SUPABASE_URL: getStorage() lança
+    const { removePhotos } = await import('./uploads')
+    await expect(removePhotos([])).resolves.toBeUndefined() // lista vazia: nem tenta
+    expect(warn).not.toHaveBeenCalled()
+    await expect(removePhotos([KEY])).resolves.toBeUndefined()
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
+  })
+
   it('STORAGE_DRIVER inválido é recusado', async () => {
     process.env.STORAGE_DRIVER = 's3'
     const { getStorage } = await import('./storage')

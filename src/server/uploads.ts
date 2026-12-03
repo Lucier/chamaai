@@ -87,10 +87,17 @@ export async function savePhotos(providerId: string, files: File[]): Promise<str
   }
 }
 
+/**
+ * Apaga as fotos. Nunca lança: é chamada justamente quando algo já deu errado (cadastro desfeito, prestador apagado), e
+ * uma falha aqui não pode esconder a resposta que o usuário precisa ver. Lista vazia nem toca no Storage.
+ */
 export async function removePhotos(keys: string[]): Promise<void> {
-  await getStorage()
-    .remove(keys)
-    .catch((e) => console.warn('[uploads] não removeu', keys, e))
+  if (!keys.length) return
+  try {
+    await getStorage().remove(keys)
+  } catch (e) {
+    console.warn('[uploads] não removeu', keys, e)
+  }
 }
 
 export async function readUpload(key: string): Promise<{ data: Buffer; contentType: string } | null> {
