@@ -64,8 +64,8 @@ para rodar tudo em uma máquina só; o que muda na nuvem é onde ficam o banco, 
 
 ### 1. Supabase
 
-1. Crie o projeto. Escolha a região **perto da Vercel** (o padrão do `vercel.json` é `gru1`, São Paulo; para Supabase use *South America (São Paulo)*).
-   Se escolher outra região, troque `regions` no `vercel.json`: cada consulta é uma ida ao banco, e a distância pesa mais que qualquer otimização.
+1. Crie o projeto e anote a região. A função da Vercel precisa ficar **na mesma região do banco**: cada consulta é uma ida ao banco, e a distância pesa mais que qualquer otimização.
+   O `vercel.json` vem com `iad1` (Washington, ao lado do Supabase *East US (N. Virginia)*). Com o Supabase em *South America (São Paulo)*, troque `regions` para `["gru1"]`.
 2. Em **Connect**, copie as duas conexões (troque `[YOUR-PASSWORD]` pela senha do banco):
    - **Session pooler** (porta 5432) → só para as migrações (`MIGRATE_DATABASE_URL`). Funciona em IPv4; a conexão direta (`db.<ref>.supabase.co`) só em IPv6.
    - **Transaction pooler** (porta 6543) → para o app (`DATABASE_URL`).
@@ -87,6 +87,9 @@ ADMIN_PASSWORD=uma-senha-forte-de-10+-caracteres
 DATABASE_SSL_CA="-----BEGIN CERTIFICATE-----\nMIID...\n-----END CERTIFICATE-----"   # opcional, mas recomendado (veja abaixo)
 ```
 
+**Senha com caracteres especiais** (`#`, `@`, `/`, `?`, `:`, `%`…) precisa ir codificada na URL (`#` → `%23`, `@` → `%40`…; `node -e "console.log(encodeURIComponent(process.argv[1]))" 'sua#senha'`).
+Um `#` sem codificar corta o valor no `.env` (vira comentário) e a URL fica inválida.
+
 O `.env` não executa comandos: para o certificado, gere o valor em uma linha só (com `\n` literais) e cole entre aspas:
 `awk 'NF { sub(/\r/, ""); printf "%s\\n", $0 }' prod-ca-2021.crt`.
 
@@ -98,6 +101,8 @@ npm run admin:create    # cria o admin
 ```
 
 `MIGRATE_DATABASE_URL`, quando existe, vale **só para esses scripts** (`scripts/migration-url.ts`): o app nunca roda com a conexão do dono.
+**Cuidado:** com ela no `.env`, `db:migrate` e `admin:create` miram a **produção** por padrão, mesmo se você achou que estava no banco local. Cada script imprime
+`• Banco alvo: <host>/<banco>` antes de agir; confira. Para trabalhar no banco local, comente a linha (ou guarde-a num arquivo à parte e use `node --env-file`).
 **Depois de cada migração nova, rode `npm run db:app-role` de novo** (as tabelas novas nascem com RLS ligado e o usuário do app só as enxerga depois disso).
 Confira em **Storage** que o bucket `prestadores` existe e é *privado*.
 
@@ -144,7 +149,7 @@ Depois entre em `/admin` (o link não aparece no menu), faça um cadastro de tes
 | `SUPABASE_STORAGE_BUCKET` | `prestadores` | Nome do bucket privado (a migração `0005` cria o `prestadores`) |
 | `DATABASE_SSL` / `DATABASE_SSL_CA` | auto | `disable`, `require` (criptografa, não confere o certificado) ou `verify` (confere; use com `DATABASE_SSL_CA`, o certificado raiz em PEM). Sem valor: `require` para hosts `*.supabase.co/.com`, `verify` se houver CA, senão `disable`. O `sslmode` da URL é ignorado em favor destas |
 | `DB_POOL_MAX`       | `10` (na Vercel: `5`) | Conexões do app com o banco, por instância                |
-| `MIGRATE_DATABASE_URL` | —          | Só para `db:migrate`, `db:app-role`, `admin:create` e `db:seed`: conexão do **dono** das tabelas. Quando existe, esses scripts a usam no lugar de `DATABASE_URL` |
+| `MIGRATE_DATABASE_URL` | —          | Só para `db:migrate`, `db:app-role` e `admin:create`: conexão do **dono** das tabelas. Quando existe, esses scripts a usam no lugar de `DATABASE_URL` e imprimem o banco alvo. O `db:seed` a ignora de propósito |
 | `COOKIE_SECURE`     | `false`       | **Use `true` em produção com HTTPS**, senão o login não é "secure"    |
 | `APP_DB_USER` / `APP_DB_PASSWORD` | `chamaai_app` / — | Usuário do banco que o **app** usa, sem poder de superusuário nem DDL (veja "Banco de dados"). A senha é obrigatória no compose: ≥ 16 caracteres entre letras, dígitos e `. _ ~ -` (ela vai numa URL). Gere com `openssl rand -hex 24` |
 | `TRUSTED_PROXY_HOPS` | `1`          | Quantos proxies de confiança ficam entre o cliente e o app (o Caddy do perfil `https` = 1; sem proxy = 0). Define de onde se lê o IP nos limites de tentativas |

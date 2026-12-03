@@ -4,7 +4,7 @@
   "private": true,
   "description": "Chama Aí — profissionais de confiança perto de você",
   "engines": {
-    "node": ">=22"
+    "node": "24.x"
   },
   "scripts": {
     "dev": "next dev",

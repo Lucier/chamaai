@@ -4,7 +4,6 @@
  *   npm run db:seed -- --force -> apaga prestadores/avaliações/orçamentos e insere de novo
  * Não use --force em produção.
  */
-import './migration-url'
 import { closePool, getPool } from '../src/server/db'
 
 type Status = 'approved' | 'pending'
