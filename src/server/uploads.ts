@@ -52,17 +52,29 @@ export async function sanitizeImage(buf: Buffer): Promise<{ data: Buffer; ext: E
   }
 }
 
+/**
+ * Confere quantidade e tamanho de TODAS as fotos antes de decodificar qualquer uma (decodificar é o passo caro).
+ * Devolve a mensagem de erro para o usuário, ou null se estiver tudo dentro dos limites.
+ */
+export function checkPhotoFiles(files: readonly { size: number }[]): string | null {
+  if (files.length > MAX_PHOTOS) return `Máximo de ${MAX_PHOTOS} fotos.`
+  if (files.some((f) => f.size > MAX_PHOTO_BYTES)) {
+    return `Cada foto pode ter no máximo ${MAX_PHOTO_BYTES / 1024 / 1024} MB.`
+  }
+  return null
+}
+
 /** URL pública de uma foto a partir da chave guardada no banco. */
 export const photoUrl = (key: string) => `/uploads/${key}`
 
 /** Grava as fotos e devolve as chaves (relativas a UPLOAD_DIR). Em caso de erro, apaga o que já gravou. */
 export async function savePhotos(providerId: string, files: File[]): Promise<string[]> {
-  if (files.length > MAX_PHOTOS) throw new UploadError(`Máximo de ${MAX_PHOTOS} fotos.`)
+  const problem = checkPhotoFiles(files)
+  if (problem) throw new UploadError(problem)
   const root = getEnv().UPLOAD_DIR
   const keys: string[] = []
   try {
     for (const [i, file] of files.entries()) {
-      if (file.size > MAX_PHOTO_BYTES) throw new UploadError('Foto muito grande ou em formato não aceito.')
       const buf = Buffer.from(await file.arrayBuffer())
       const clean = await sanitizeImage(buf)
       if (!clean) throw new UploadError('Foto muito grande ou em formato não aceito.')

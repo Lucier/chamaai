@@ -60,6 +60,7 @@ export function SearchFilters({ filters, categories, cities }: Props) {
       <TextField
         id="fQ"
         type="search"
+        maxLength={100}
         label="O que você precisa?"
         placeholder="Ex: trocar chuveiro, faxina, conserto de ar…"
         autoComplete="off"

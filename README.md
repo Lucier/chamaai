@@ -73,7 +73,7 @@ Criar outro admin: `npm run admin:create -- ana@exemplo.com "uma-senha-forte"`.
 | ------------------------ | ----------------------------- | --------------------------------------------------------------------------------------------- |
 | Aba "Encontrar serviço"  | `/`                           | Filtros no URL (`?q=&categoria=&cidade=&ordem=`) — compartilháveis, voltar/avançar funcionam |
 | Modal de perfil          | `/prestador/[id]`             | **Rota interceptada**: abre como modal por cima da busca/admin e, em link direto/recarga, vira página cheia |
-| Aba "Sou prestador"      | `/cadastro`                   | Fotos reduzidas no navegador (1280 px, JPEG) antes do envio                                    |
+| Aba "Sou prestador"      | `/cadastro`                   | Fotos reduzidas no navegador (1280 px, JPEG) antes do envio; o envio é `POST /api/cadastro` (rota, não Server Action) |
 | Aba "Admin" (login + painel) | `/admin?aba=…`            | `aba` = `pendentes` (padrão), `aprovados`, `outros`, `avaliacoes`, `orcamentos`                |
 | Estados de erro / vazio  | `error.tsx`, `not-found.tsx`, estados em `results.tsx` | Mesmos textos do protótipo                                       |
 
@@ -208,13 +208,33 @@ Em `npm run dev` fora do Docker, `DATABASE_URL` pode continuar apontando para o 
 mesmo prestador a cada 24 h, 10 por IP por hora no total e um teto de **5 avaliações novas por prestador por hora** (no banco). Isso limita campanhas de
 avaliações falsas, mas não as impede por completo: o admin continua podendo apagar avaliações, e uma moderação prévia seria o próximo passo.
 
+## Limites de tamanho das entradas
+
+Nada que o usuário envia é aceito sem teto, em camadas (cada uma vale sozinha, porque quem chama a rota ou a Server Action direto não passa pelo navegador):
+
+| Camada | O que limita |
+| ------ | ------------ |
+| Navegador (`maxLength`, `src/lib/image.ts`) | Campos de texto no tamanho do schema; foto crua de até **30 MB** e **100 MP** (acima disso a aba travaria só para decodificar), reduzida para 1280 px antes de enviar |
+| Proxy HTTPS (`deploy/Caddyfile`) | `/api/cadastro`: corpo de até **10 MB**. Todo o resto do site: **256 KB**. O que passar leva `413` sem chegar ao Node |
+| Cadastro (`POST /api/cadastro`, `src/server/request.ts`) | Corpo de até **~8,4 MB** (`MAX_REGISTER_BODY_BYTES`). O `Content-Length` é conferido antes de ler, e a leitura também **conta os bytes reais** (o cabeçalho pode faltar ou mentir) e cancela a conexão ao passar do teto: nunca guarda mais que isso em memória |
+| Server Actions (`bodySizeLimit`, `next.config.ts`) | **100 KB** em *toda* action (login, avaliação, orçamento; o Next só permite um limite para todas). O upload de fotos **não** é uma Server Action justamente para isso: se fosse, o teto de todas teria de ser de ~9 MB |
+| Servidor (`src/lib/schemas.ts`, `src/server/uploads.ts`) | Cada campo de texto tem teto (nome 80, cidade/bairro 60, descrição/detalhes 1000, comentário 500, e-mail 254, senha 72 bytes…) conferido antes de qualquer outro processamento; **4 fotos** de até **2 MB**, conferidas todas *antes* de decodificar a primeira; ~16 MP por foto |
+| Banco (`CHECK` em `db/migrations`) | Os mesmos tetos dos textos gravados (nome, cidade, descrição, avaliação, orçamento), caso algo escape da aplicação |
+
+Como o cadastro é uma rota comum, ele **não ganha de graça** a proteção contra CSRF que o Next dá às Server Actions: `POST /api/cadastro` confere sozinho
+que o `Origin` é o próprio site (`isSameOrigin`, mesma regra do Next: `X-Forwarded-Host` ou `Host`) e responde `403` caso contrário. Também aplica o limite
+de 5 cadastros por hora por IP **antes** de ler o corpo, e usa o status HTTP para dizer o tipo de falha (`403`, `413`, `415`, `422`, `429`).
+
+Se você mudar `MAX_PHOTOS`/`MAX_PHOTO_BYTES` (`src/lib/constants.ts`), os `max_size` do Caddy precisam acompanhar (o do cadastro sempre maior que
+`MAX_REGISTER_BODY_BYTES`, o dos demais caminhos maior que o `bodySizeLimit`): `src/lib/limits.test.ts` falha quando eles ficam incoerentes.
+
 ## O que mudou em relação ao protótipo
 
 O Supabase fazia três trabalhos que agora são do código:
 
 - **Auth do admin** → tabelas `admins` / `admin_sessions`. Veja a seção abaixo.
 - **RLS** → regras em `src/actions/*` e `src/server/*`: o público só enxerga prestadores `approved`; só admin altera/exclui;
-  avaliação e orçamento só para prestador aprovado; toda Server Action valida a entrada com Zod e checa a sessão.
+  avaliação e orçamento só para prestador aprovado; toda Server Action (e o `POST /api/cadastro`) valida a entrada com Zod, e as de admin checam a sessão.
 - **Storage** → fotos em `UPLOAD_DIR`, servidas por `/uploads/[...path]`. O servidor confere o formato pelos *bytes* (JPEG/PNG/WebP), limita a 2 MB por
   foto/4 fotos e bloqueia path traversal, e **reencoda cada foto com o `sharp`**: o que é gravado é sempre uma imagem íntegra, sem EXIF/GPS e sem bytes escondidos
   depois dela, com no máximo ~16 megapixels (contra "bomba de descompressão"). Só as fotos de prestadores **aprovados** são públicas (as de cadastros pendentes,
@@ -254,8 +274,8 @@ npm run lint:fix      # ESLint com correção automática (também formata)
 ```
 db/migrations/        SQL versionado (tabela schema_migrations controla o que já rodou)
 scripts/              migrate, db-app-role, seed, create-admin (rodam com tsx; também dentro do Docker)
-src/app/              rotas (page/layout), @modal (modal interceptado), /uploads, /api/health
-src/actions/          Server Actions (mutations): providers, engagement, admin
+src/app/              rotas (page/layout), @modal (modal interceptado), /uploads, /api/health, /api/cadastro
+src/actions/          Server Actions (mutations): engagement, admin (o cadastro é a rota /api/cadastro)
 src/server/           db, auth, queries, mutations, uploads, rate-limit, request (só no servidor)
 src/lib/              constantes, formatação, schemas Zod, URL da busca (compartilhado cliente/servidor)
 src/components/       ui/, layout/, search/, profile/, register/, admin/

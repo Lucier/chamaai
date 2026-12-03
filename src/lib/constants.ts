@@ -69,4 +69,16 @@ export const ADMIN_TAB_LABEL: Record<AdminTab, string> = {
 
 export const MAX_PHOTOS = 4
 export const MAX_PHOTO_BYTES = 2 * 1024 * 1024 // 2 MB por foto (mesmo limite do bucket antigo)
+/**
+ * Maior corpo aceito em POST /api/cadastro: todas as fotos no teto + folga para os campos de texto e para o
+ * cabeçalho multipart. É o único envio grande do app; o restante cabe nas poucas dezenas de KB das Server Actions.
+ */
+export const MAX_REGISTER_BODY_BYTES = MAX_PHOTOS * MAX_PHOTO_BYTES + 64 * 1024
+/**
+ * Foto crua escolhida no aparelho, ANTES de o navegador reduzi-la (o que vai para o servidor é o resultado, com
+ * MAX_PHOTO_BYTES no máximo). Sem este teto, um arquivo de centenas de MB travaria a aba só para ser decodificado.
+ */
+export const MAX_PHOTO_PICK_BYTES = 30 * 1024 * 1024
+/** Resolução máxima da foto crua (~100 MP): acima disso a decodificação no navegador consome memória demais. */
+export const MAX_PHOTO_PICK_PIXELS = 100_000_000
 export const TIMEZONE = 'America/Sao_Paulo'

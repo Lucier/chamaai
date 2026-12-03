@@ -38,6 +38,7 @@ export function LoginForm() {
             id="lEmail"
             name="email"
             type="email"
+            maxLength={254}
             autoComplete="username"
             placeholder="voce@email.com"
             label={
@@ -56,6 +57,7 @@ export function LoginForm() {
             id="lPass"
             name="password"
             type="password"
+            maxLength={72}
             autoComplete="current-password"
             label={
               <>

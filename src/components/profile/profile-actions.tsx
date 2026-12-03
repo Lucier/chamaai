@@ -143,6 +143,7 @@ export function ProfileActions({ provider, canQuote }: Props) {
               <TextField
                 id="qPhone"
                 name="clientPhone"
+                maxLength={20}
                 inputMode="tel"
                 placeholder="(89) 99999-9999"
                 label={

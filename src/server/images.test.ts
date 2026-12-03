@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import sharp from 'sharp'
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -103,5 +105,40 @@ describe('uploadProviderId', () => {
     ]) {
       expect(uploadProviderId(bad)).toBeNull()
     }
+  })
+})
+
+describe('limites de quantidade e tamanho das fotos', () => {
+  const MB = 1024 * 1024
+  const fake = (bytes: number) => ({ size: bytes })
+
+  it('checkPhotoFiles aceita até 4 fotos de até 2 MB (exatamente no teto)', async () => {
+    const { checkPhotoFiles } = await import('./uploads')
+    expect(checkPhotoFiles([])).toBeNull()
+    expect(checkPhotoFiles([fake(2 * MB), fake(2 * MB), fake(2 * MB), fake(2 * MB)])).toBeNull()
+  })
+
+  it('checkPhotoFiles recusa a quinta foto e qualquer foto acima de 2 MB, em qualquer posição', async () => {
+    const { checkPhotoFiles } = await import('./uploads')
+    expect(checkPhotoFiles(Array.from({ length: 5 }, () => fake(1)))).toMatch(/Máximo de 4 fotos/)
+    expect(checkPhotoFiles([fake(2 * MB + 1)])).toMatch(/no máximo 2 MB/)
+    expect(checkPhotoFiles([fake(10), fake(10), fake(2 * MB + 1)])).toMatch(/no máximo 2 MB/)
+  })
+
+  it('savePhotos recusa o lote inteiro e não grava nada se uma das fotos passa do limite', async () => {
+    const { savePhotos, UploadError } = await import('./uploads')
+    const ok = new File([new Uint8Array(await sharp(solid(32, 32)).jpeg().toBuffer())], 'ok.jpg')
+    const gigante = new File([new Uint8Array(2 * MB + 1)], 'gigante.jpg')
+    const id = randomUUID()
+    const err = await savePhotos(id, [ok, gigante]).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(UploadError)
+    expect((err as Error).message).toMatch(/no máximo 2 MB/)
+    expect(existsSync(path.join(process.env.UPLOAD_DIR!, 'prestadores', id))).toBe(false)
+  })
+
+  it('savePhotos recusa mais de 4 fotos', async () => {
+    const { savePhotos, UploadError } = await import('./uploads')
+    const f = new File([new Uint8Array(10)], 'x.jpg')
+    await expect(savePhotos(randomUUID(), [f, f, f, f, f])).rejects.toBeInstanceOf(UploadError)
   })
 })

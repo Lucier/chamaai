@@ -60,6 +60,7 @@ export function AccountPanel() {
           <TextField
             id="cpCurrent"
             type="password"
+            maxLength={72}
             autoComplete="current-password"
             label={
               <>
@@ -73,6 +74,7 @@ export function AccountPanel() {
           <TextField
             id="cpNext"
             type="password"
+            maxLength={72}
             autoComplete="new-password"
             label={
               <>
@@ -87,6 +89,7 @@ export function AccountPanel() {
           <TextField
             id="cpConfirm"
             type="password"
+            maxLength={72}
             autoComplete="new-password"
             label={
               <>

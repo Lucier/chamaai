@@ -2,7 +2,6 @@
 
 import Link from 'next/link'
 import { useEffect, useRef, useState, useTransition, type ChangeEvent, type FormEvent } from 'react'
-import { registerProvider } from '@/actions/providers'
 import { Button, buttonClasses } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Field, Required, SelectField, TextareaField, TextField } from '@/components/ui/fields'
@@ -12,8 +11,29 @@ import { CATEGORIES, MAX_PHOTOS } from '@/lib/constants'
 import { maskPhone } from '@/lib/format'
 import { compressImage } from '@/lib/image'
 import { parseProvider } from '@/lib/schemas'
+import type { ActionResult } from '@/lib/types'
 
 type Photo = { blob: Blob; url: string }
+
+/**
+ * Envia o cadastro para POST /api/cadastro (rota própria, com limite de corpo só para ela). Devolve sempre um
+ * ActionResult; null só quando nem chegou ao servidor (sem internet).
+ */
+async function sendRegistration(fd: FormData): Promise<ActionResult | null> {
+  let res: Response
+  try {
+    res = await fetch('/api/cadastro', { method: 'POST', body: fd })
+  } catch {
+    return null
+  }
+  const body: unknown = await res.json().catch(() => null)
+  if (body && typeof body === 'object' && 'ok' in body && typeof body.ok === 'boolean') return body as ActionResult
+  // Resposta que não é nossa (ex.: o proxy cortou o corpo grande com 413, sem JSON).
+  if (res.status === 413) {
+    return { ok: false, message: 'Os dados enviados são grandes demais. Troque ou remova fotos e tente de novo.' }
+  }
+  return { ok: false, message: 'Não foi possível enviar seu cadastro. Tente de novo em instantes.' }
+}
 const initial = { name: '', whatsapp: '', category: '', city: '', price: '', description: '', terms: false }
 type FormState = typeof initial
 const FIELD_ORDER = ['name', 'whatsapp', 'category', 'city', 'price', 'description', 'terms']
@@ -24,6 +44,8 @@ export function RegisterForm({ cities }: { cities: string[] }) {
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [photos, setPhotos] = useState<Photo[]>([])
   const [success, setSuccess] = useState(false)
+  // Enquanto as fotos são reduzidas: impede nova escolha (estouraria o máximo) e o envio com fotos faltando.
+  const [compressing, setCompressing] = useState(false)
   const [pending, startTransition] = useTransition()
   const formRef = useRef<HTMLFormElement>(null)
   const photosRef = useRef<Photo[]>([])
@@ -49,17 +71,22 @@ export function RegisterForm({ cities }: { cities: string[] }) {
     e.target.value = ''
     const room = MAX_PHOTOS - photos.length
     if (files.length > room) toast(`Máximo de ${MAX_PHOTOS} fotos. ${room > 0 ? `Vou usar só ${room}.` : ''}`, 'error')
-    for (const file of files.slice(0, Math.max(0, room))) {
-      if (!file.type.startsWith('image/')) {
-        toast(`"${file.name}" não é uma imagem.`, 'error')
-        continue
+    setCompressing(true)
+    try {
+      for (const file of files.slice(0, Math.max(0, room))) {
+        if (!file.type.startsWith('image/')) {
+          toast(`"${file.name}" não é uma imagem.`, 'error')
+          continue
+        }
+        try {
+          const blob = await compressImage(file)
+          setPhotos((p) => [...p, { blob, url: URL.createObjectURL(blob) }])
+        } catch (err) {
+          toast(err instanceof Error ? err.message : 'Não foi possível processar a foto.', 'error')
+        }
       }
-      try {
-        const blob = await compressImage(file)
-        setPhotos((p) => [...p, { blob, url: URL.createObjectURL(blob) }])
-      } catch (err) {
-        toast(err instanceof Error ? err.message : 'Não foi possível processar a foto.', 'error')
-      }
+    } finally {
+      setCompressing(false)
     }
   }
 
@@ -73,7 +100,7 @@ export function RegisterForm({ cities }: { cities: string[] }) {
 
   function onSubmit(e: FormEvent) {
     e.preventDefault()
-    if (pending) return
+    if (pending || compressing) return
     const parsed = parseProvider(form)
     if (!parsed.success) {
       setErrors(parsed.errors)
@@ -87,7 +114,7 @@ export function RegisterForm({ cities }: { cities: string[] }) {
     photos.forEach((p, i) => fd.append('photos', new File([p.blob], `foto-${i + 1}.jpg`, { type: 'image/jpeg' })))
 
     startTransition(async () => {
-      const res = await registerProvider(fd).catch(() => null)
+      const res = await sendRegistration(fd)
       if (!res) return toast('Sem conexão com o servidor. Confira a internet e tente de novo.', 'error')
       if (!res.ok) {
         if (res.fieldErrors) setErrors(res.fieldErrors)
@@ -195,6 +222,7 @@ export function RegisterForm({ cities }: { cities: string[] }) {
           </datalist>
           <TextField
             id="rPrice"
+            maxLength={20}
             inputMode="decimal"
             label="Preço inicial (R$)"
             {...text('price')}
@@ -224,8 +252,17 @@ export function RegisterForm({ cities }: { cities: string[] }) {
           >
             {photos.length < MAX_PHOTOS && (
               <label className="block cursor-pointer rounded-xl border-[1.5px] border-dashed border-[#c9d3d6] bg-[#fafbfc] p-5 text-center transition hover:border-primary hover:bg-primary-soft">
-                <input type="file" accept="image/*" multiple className="sr-only" onChange={onPhotos} />
-                <strong className="text-primary">📷 Toque para escolher fotos</strong>
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="sr-only"
+                  onChange={onPhotos}
+                  disabled={compressing}
+                />
+                <strong className="text-primary">
+                  {compressing ? 'Preparando as fotos…' : '📷 Toque para escolher fotos'}
+                </strong>
                 <div className="mt-1 text-[13px] text-muted">
                   As fotos são reduzidas automaticamente para o app carregar rápido.
                 </div>
@@ -272,7 +309,7 @@ export function RegisterForm({ cities }: { cities: string[] }) {
           </Field>
         </div>
 
-        <Button type="submit" variant="accent" block className="mt-6" disabled={pending}>
+        <Button type="submit" variant="accent" block className="mt-6" disabled={pending || compressing}>
           {pending ? (photos.length ? 'Enviando fotos e dados…' : 'Enviando…') : 'Enviar cadastro para aprovação'}
         </Button>
       </form>

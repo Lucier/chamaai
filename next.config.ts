@@ -32,8 +32,10 @@ const config: NextConfig = {
   },
   experimental: {
     serverActions: {
-      // Cadastro envia até 4 fotos (já comprimidas no navegador, ~2 MB cada no máximo).
-      bodySizeLimit: '12mb',
+      // Vale para TODA Server Action (o Next não permite um limite por action), então fica pequeno: login, avaliação e
+      // orçamento mandam dezenas de KB no máximo. O cadastro, que leva as fotos, NÃO é uma Server Action: é
+      // POST /api/cadastro, com limite próprio (MAX_REGISTER_BODY_BYTES, src/lib/constants.ts).
+      bodySizeLimit: '100kb',
     },
   },
 }

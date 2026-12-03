@@ -56,3 +56,63 @@ export function isSecureTransport(host: string | null, forwardedProto: string | 
   const proto = forwardedProto?.split(',')[0]?.trim().toLowerCase()
   return proto === 'https' || isLoopbackHost(host)
 }
+
+/**
+ * Confere o cabeçalho Origin de um POST vindo de navegador (proteção contra CSRF, no lugar da que o Next faz sozinho
+ * nas Server Actions mas NÃO em rotas comuns). Sem Origin (curl, outro servidor) passa: não há navegador de vítima ali.
+ * O host esperado é o X-Forwarded-Host (a linha de frente quando há proxy) ou o Host, como o Next faz.
+ */
+export function isSameOrigin(origin: string | null, host: string | null, forwardedHost: string | null): boolean {
+  if (origin === null) return true
+  let originHost: string
+  try {
+    originHost = new URL(origin).host
+  } catch {
+    return false // inclusive "Origin: null" (iframe com sandbox, redirecionamento entre sites)
+  }
+  const expected = (forwardedHost?.split(',')[0] ?? host)?.trim().toLowerCase()
+  return Boolean(expected) && originHost.toLowerCase() === expected
+}
+
+/** O corpo passou do limite. */
+export class BodyTooLargeError extends Error {
+  constructor(readonly maxBytes: number) {
+    super(`Corpo da requisição acima de ${maxBytes} bytes.`)
+  }
+}
+
+/**
+ * Lê um multipart/form-data sem nunca guardar mais de `maxBytes` na memória. O Content-Length declarado é conferido
+ * antes de ler qualquer byte; como ele pode faltar (chunked) ou mentir, a leitura também conta os bytes de verdade e
+ * aborta (cancelando a conexão de origem) assim que o total passa do limite.
+ * Lança BodyTooLargeError se passar, ou TypeError se o corpo faltar ou não for um multipart válido.
+ */
+export async function readFormDataLimited(request: Request, maxBytes: number): Promise<FormData> {
+  const declared = request.headers.get('content-length')
+  if (declared !== null && Number(declared) > maxBytes) throw new BodyTooLargeError(maxBytes)
+  if (!request.body) throw new TypeError('Corpo ausente.')
+
+  let seen = 0
+  let tooLarge = false
+  const limited = request.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        seen += chunk.byteLength
+        if (seen > maxBytes) {
+          tooLarge = true
+          controller.error(new BodyTooLargeError(maxBytes))
+        } else {
+          controller.enqueue(chunk)
+        }
+      },
+    }),
+  )
+  try {
+    const headers = { 'content-type': request.headers.get('content-type') ?? '' }
+    return await new Response(limited, { headers }).formData()
+  } catch (err) {
+    // O erro do stream pode chegar embrulhado em outro; a flag é a fonte da verdade.
+    if (tooLarge) throw new BodyTooLargeError(maxBytes)
+    throw err instanceof TypeError ? err : new TypeError('Corpo inválido.')
+  }
+}

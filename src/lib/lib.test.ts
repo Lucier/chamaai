@@ -4,6 +4,8 @@ import {
   adminCredentialsSchema,
   adminPasswordSchema,
   adminTabSchema,
+  changePasswordSchema,
+  firstErrors,
   loginSchema,
   parseProvider,
   quoteSchema,
@@ -189,5 +191,89 @@ describe('política de senha do admin', () => {
     expect(adminCredentialsSchema.safeParse({ email: 'maria@x.com', password: 'cafe-com-leite-42' }).success).toBe(true)
     // parte local curta demais para ser comparada
     expect(adminCredentialsSchema.safeParse({ email: 'ana@x.com', password: 'ana-cafe-leite-42' }).success).toBe(true)
+  })
+})
+
+describe('limite de tamanho dos textos', () => {
+  const id = '3f1c2b4e-6a7d-4e8f-9a0b-1c2d3e4f5a6b'
+  const huge = 'a'.repeat(5 * 1024 * 1024) // 5 MB num único campo
+  const erros = (r: { success: boolean; error?: Parameters<typeof firstErrors>[0] }) =>
+    r.success ? {} : firstErrors(r.error!)
+
+  it('cadastro: todo campo de texto gigante é recusado com a mensagem do próprio campo', () => {
+    for (const field of ['name', 'whatsapp', 'city', 'price', 'description'] as const) {
+      const r = parseProvider({ ...validProvider, [field]: huge })
+      expect(r.success).toBe(false)
+      if (!r.success) expect(r.errors[field], field).toBeTruthy()
+    }
+  })
+  it('cadastro: nenhuma mensagem de erro sai em inglês (a do Zod por padrão)', () => {
+    const r = parseProvider({ name: huge, whatsapp: huge, category: huge, city: huge, price: huge, description: huge })
+    expect(r.success).toBe(false)
+    if (!r.success) for (const msg of Object.values(r.errors)) expect(msg).not.toMatch(/expected|too (big|small)/i)
+  })
+  it('cadastro: número/preço válido enterrado em lixo gigante também é recusado (a limpeza de dígitos não basta)', () => {
+    // normalizePhone()/parsePrice() descartam o que não é dígito, então sem teto de tamanho isto virava um número válido
+    const junk = ' '.repeat(1024 * 1024)
+    expect(parseProvider({ ...validProvider, whatsapp: `(89) 99999-9999${junk}` }).success).toBe(false)
+    expect(parseProvider({ ...validProvider, price: `8${junk}0` }).success).toBe(false)
+  })
+  it('cadastro: aceita os valores exatamente no teto', () => {
+    const r = parseProvider({
+      ...validProvider,
+      name: 'n'.repeat(80),
+      city: 'c'.repeat(60),
+      description: 'd'.repeat(1000),
+      whatsapp: '+55 (89) 99999-9999',
+      price: 'R$ 999.999,99',
+    })
+    expect(r.success).toBe(true)
+    expect(parseProvider({ ...validProvider, name: 'n'.repeat(81) }).success).toBe(false)
+    expect(parseProvider({ ...validProvider, description: 'd'.repeat(1001) }).success).toBe(false)
+    expect(parseProvider({ ...validProvider, price: '1'.repeat(21) }).success).toBe(false)
+  })
+
+  it('avaliação e orçamento: nome, comentário, bairro, detalhes e telefone gigantes são recusados', () => {
+    const review = reviewSchema.safeParse({ providerId: id, stars: 5, author: huge, comment: huge })
+    expect(Object.keys(erros(review)).sort()).toEqual(['author', 'comment'])
+
+    const quote = quoteSchema.safeParse({
+      providerId: id,
+      clientName: huge,
+      clientPhone: huge,
+      neighborhood: huge,
+      preferredWhen: 'Esta semana',
+      details: huge,
+    })
+    const e = erros(quote)
+    expect(Object.keys(e).sort()).toEqual(['clientName', 'clientPhone', 'details', 'neighborhood'])
+    expect(e.clientPhone).toMatch(/Telefone/) // mensagem em português, não a do Zod
+  })
+
+  it('login: e-mail e senha gigantes são recusados; os tetos valem exatamente', () => {
+    expect(loginSchema.safeParse({ email: `${huge}@exemplo.com`, password: 'x' }).success).toBe(false)
+    expect(loginSchema.safeParse({ email: 'admin@exemplo.com', password: huge }).success).toBe(false)
+    // 254 caracteres é o maior e-mail possível (RFC 5321)
+    const longEmail = `${'a'.repeat(64)}@${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(57)}.com` // 254
+    expect(longEmail).toHaveLength(254)
+    expect(loginSchema.safeParse({ email: longEmail, password: 'x' }).success).toBe(true)
+    expect(loginSchema.safeParse({ email: `a${longEmail}`, password: 'x' }).success).toBe(false)
+  })
+
+  it('senha do admin: gigante é recusada na criação, no login e na troca (inclusive a confirmação)', () => {
+    expect(adminPasswordSchema.safeParse(`${huge}1`).success).toBe(false)
+    expect(adminCredentialsSchema.safeParse({ email: `${huge}@x.com`, password: 'cafe-com-leite-42' }).success).toBe(
+      false,
+    )
+    const troca = changePasswordSchema.safeParse({ current: huge, next: huge + '1', confirm: huge })
+    expect(Object.keys(erros(troca)).sort()).toEqual(['confirm', 'current', 'next'])
+  })
+
+  it('busca: texto gigante na URL não vira filtro', () => {
+    expect(searchParamsSchema.parse({ q: huge, categoria: huge, cidade: huge })).toMatchObject({
+      q: '',
+      categoria: '',
+      cidade: '',
+    })
   })
 })
