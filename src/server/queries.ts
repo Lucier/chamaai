@@ -125,11 +125,6 @@ export async function getCitySuggestions(includeAllStatuses: boolean): Promise<s
   return rows.map((r) => r.city)
 }
 
-export async function countPending(): Promise<number> {
-  const row = await queryOne<{ n: number }>("select count(*)::int as n from providers where status = 'pending'")
-  return row?.n ?? 0
-}
-
 /* ---------------- Avaliações ---------------- */
 
 type ReviewRow = {

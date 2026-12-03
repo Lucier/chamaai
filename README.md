@@ -74,7 +74,7 @@ Criar outro admin: `npm run admin:create -- ana@exemplo.com "uma-senha-forte"`.
 | Aba "Encontrar serviço"  | `/`                           | Filtros no URL (`?q=&categoria=&cidade=&ordem=`) — compartilháveis, voltar/avançar funcionam |
 | Modal de perfil          | `/prestador/[id]`             | **Rota interceptada**: abre como modal por cima da busca/admin e, em link direto/recarga, vira página cheia |
 | Aba "Sou prestador"      | `/cadastro`                   | Fotos reduzidas no navegador (1280 px, JPEG) antes do envio; o envio é `POST /api/cadastro` (rota, não Server Action) |
-| Aba "Admin" (login + painel) | `/admin?aba=…`            | `aba` = `pendentes` (padrão), `aprovados`, `outros`, `avaliacoes`, `orcamentos`                |
+| Admin (login + painel)   | `/admin?aba=…`                | Sem link no menu: acesse digitando `/admin`. `aba` = `pendentes` (padrão), `aprovados`, `outros`, `avaliacoes`, `orcamentos` |
 | Estados de erro / vazio  | `error.tsx`, `not-found.tsx`, estados em `results.tsx` | Mesmos textos do protótipo                                       |
 
 Funcionalidades preservadas: busca sem acento com todas as palavras, ordenação (nota, menor preço com "a combinar" no fim, recentes),
@@ -91,12 +91,12 @@ O Chama Aí pode ser instalado na tela inicial do celular ou como app no desktop
 | Manifest | `src/app/manifest.ts` (servido em `/manifest.webmanifest`) | nome, cores, `display: standalone`, ícones e atalho "Cadastrar" |
 | Ícones | `public/icons/*.png`, `src/app/apple-icon.png` | 192/512 (`any`), 512 `maskable` (Android) e 180 opaco (iOS) |
 | Service worker | `public/sw.js` | exigido para instalar; mostra `public/offline.html` sem internet |
-| Botão "Instalar app" | `src/components/layout/pwa.tsx`, `src/lib/pwa-install.ts` | no cabeçalho e no rodapé (celular). Usa o prompt nativo quando o navegador oferece; **em qualquer navegador de celular, mesmo sem prompt** (http, iPhone, Firefox…), abre um passo a passo do navegador |
+| Botão "Instalar app" | `src/components/layout/pwa.tsx`, `src/lib/pwa-install.ts` | no rodapé, só no celular (o cabeçalho não tem mais o botão). Usa o prompt nativo quando o navegador oferece; **em qualquer navegador de celular, mesmo sem prompt** (http, iPhone, Firefox…), abre um passo a passo do navegador |
 
 - **Ícone na barra de endereços**: é do navegador (Chrome/Edge no desktop). Ele aparece sozinho quando o app cumpre os critérios acima. No Chrome do
   Android a instalação fica no menu ⋮ → *Instalar app*; por isso o app também tem o próprio botão.
 - **Botão no celular sem HTTPS**: ele aparece mesmo em `http://192.168.x.x:3000` (exige `APP_BIND=0.0.0.0`), mas sem HTTPS o navegador só consegue criar um **atalho** na tela inicial
-  (abre dentro do navegador); a instalação como app de verdade e o modo offline exigem HTTPS. No desktop o botão só aparece quando o navegador oferece instalar.
+  (abre dentro do navegador); a instalação como app de verdade e o modo offline exigem HTTPS. No desktop não há botão no app: use o ícone de instalar da barra de endereços do navegador.
 - **Precisa de HTTPS** (ou `localhost`) para instalar de verdade. Abrir pelo IP da rede, como `http://192.168.x.x:3000`, **não** instala nem registra o service worker.
   Para o celular, use o HTTPS local da seção abaixo.
 - **Cache**: o service worker nunca guarda páginas (o conteúdo é dinâmico e o `/admin` depende de sessão). Só guarda `/_next/static/*` (arquivos com hash)
