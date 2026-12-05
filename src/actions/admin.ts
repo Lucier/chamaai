@@ -12,6 +12,7 @@ import {
   logoutAdmin,
   logoutEverywhere,
 } from '@/server/auth'
+import { BOT_BLOCKED, isBot } from '@/server/bot'
 import * as db from '@/server/mutations'
 import { clientIp, rateLimit, TOO_MANY } from '@/server/rate-limit'
 
@@ -24,6 +25,7 @@ const INSECURE_LOGIN = 'Por segurança, o login do admin só funciona por HTTPS 
 export async function login(input: unknown): Promise<ActionResult> {
   // A página já nem mostra o formulário nesse caso; isto cobre quem chama a action direto.
   if (!(await isSecureConnection())) return { ok: false, message: INSECURE_LOGIN }
+  if (await isBot()) return { ok: false, message: BOT_BLOCKED }
 
   const parsed = loginSchema.safeParse(input)
   if (!parsed.success) {

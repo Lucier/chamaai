@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { quoteSchema, reviewSchema, firstErrors } from '@/lib/schemas'
 import type { ActionResult } from '@/lib/types'
 import { getOrCreateDeviceId } from '@/server/auth'
+import { BOT_BLOCKED, isBot } from '@/server/bot'
 import { insertQuote, insertReview } from '@/server/mutations'
 import { clientIp, rateLimit, TOO_MANY } from '@/server/rate-limit'
 
@@ -12,6 +13,7 @@ import { clientIp, rateLimit, TOO_MANY } from '@/server/rate-limit'
  * travas que não dependem dele: poucas avaliações por IP para o MESMO prestador e um teto por prestador por hora.
  */
 export async function submitReview(input: unknown): Promise<ActionResult> {
+  if (await isBot()) return { ok: false, message: BOT_BLOCKED }
   const ip = await clientIp()
   if (!(await rateLimit(`review:${ip}`, 10, 60 * 60_000))) return { ok: false, message: TOO_MANY }
 
@@ -39,6 +41,7 @@ export async function submitReview(input: unknown): Promise<ActionResult> {
 
 /** Guarda a cópia do pedido de orçamento (o envio em si acontece no WhatsApp, pelo navegador). */
 export async function submitQuote(input: unknown): Promise<ActionResult> {
+  if (await isBot()) return { ok: false, message: BOT_BLOCKED }
   if (!(await rateLimit(`quote:${await clientIp()}`, 20, 60 * 60_000))) return { ok: false, message: TOO_MANY }
 
   const parsed = quoteSchema.safeParse(input)

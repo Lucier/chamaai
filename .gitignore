@@ -10,3 +10,7 @@ coverage
 certs
 .DS_Store
 .vercel
+
+# O projeto usa npm (package-lock.json). Se alguém rodar pnpm por engano, estes arquivos não vão para o git.
+pnpm-lock.yaml
+pnpm-workspace.yaml

@@ -3,6 +3,7 @@ import { revalidatePath } from 'next/cache'
 import { MAX_REGISTER_BODY_BYTES } from '@/lib/constants'
 import { parseProvider } from '@/lib/schemas'
 import type { ActionResult } from '@/lib/types'
+import { BOT_BLOCKED, isBot } from '@/server/bot'
 import { insertProvider } from '@/server/mutations'
 import { clientIp, rateLimit, TOO_MANY } from '@/server/rate-limit'
 import { BodyTooLargeError, isSameOrigin, readFormDataLimited } from '@/server/request'
@@ -29,6 +30,8 @@ export async function POST(request: Request) {
   if (!isSameOrigin(h.get('origin'), h.get('host'), h.get('x-forwarded-host'))) {
     return reply(403, { ok: false, message: 'Origem não permitida.' })
   }
+  // Robô (Vercel BotID): recusado antes de qualquer trabalho, inclusive o acesso ao banco do limitador.
+  if (await isBot()) return reply(403, { ok: false, message: BOT_BLOCKED })
   // Antes de ler o corpo: quem estourou o limite de tentativas não faz o servidor receber nem um byte.
   try {
     if (!(await rateLimit(`register:${await clientIp()}`, 5, 60 * 60_000)))
