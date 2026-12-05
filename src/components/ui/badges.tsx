@@ -1,6 +1,7 @@
 import clsx from 'clsx'
 import { STATUS_LABEL, categoryIcon, type ProviderStatus } from '@/lib/constants'
 import { formatRating, pluralize } from '@/lib/format'
+import type { ReviewStatus } from '@/lib/types'
 
 const statusStyle: Record<ProviderStatus, string> = {
   pending: 'bg-[#fef3c7] text-[#92400e]',
@@ -13,6 +14,20 @@ export function StatusPill({ status }: { status: ProviderStatus }) {
   return (
     <span className={clsx('inline-block rounded-full px-2.5 py-[3px] text-xs font-semibold', statusStyle[status])}>
       {STATUS_LABEL[status]}
+    </span>
+  )
+}
+
+/** Selo da avaliação no painel: "Aguardando" (ainda invisível para os clientes) ou "Publicada". */
+export function ReviewStatusPill({ status }: { status: ReviewStatus }) {
+  return (
+    <span
+      className={clsx(
+        'inline-block rounded-full px-2.5 py-[3px] text-xs font-semibold',
+        status === 'pending' ? statusStyle.pending : statusStyle.approved,
+      )}
+    >
+      {status === 'pending' ? 'Aguardando' : 'Publicada'}
     </span>
   )
 }

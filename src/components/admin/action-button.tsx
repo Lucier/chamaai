@@ -1,7 +1,7 @@
 'use client'
 
 import { useTransition } from 'react'
-import { deleteProvider, deleteQuote, deleteReview, setProviderStatus } from '@/actions/admin'
+import { approveReview, deleteProvider, deleteQuote, deleteReview, setProviderStatus } from '@/actions/admin'
 import { Button, type ButtonSize, type ButtonVariant } from '@/components/ui/button'
 import { useConfirm, useToast } from '@/components/ui/providers'
 import type { ActionResult } from '@/lib/types'
@@ -33,12 +33,25 @@ const SPECS = {
       confirmLabel: 'Excluir',
     },
   },
+  'approve-review': {
+    run: approveReview,
+    success: 'Avaliação publicada! Já aparece no perfil e conta na nota.',
+  },
+  'reject-review': {
+    run: deleteReview,
+    success: 'Avaliação rejeitada.',
+    confirm: {
+      title: 'Rejeitar avaliação?',
+      message: 'Ela é apagada e não aparece no perfil do prestador. Não dá para desfazer.',
+      confirmLabel: 'Rejeitar',
+    },
+  },
   'delete-review': {
     run: deleteReview,
     success: 'Avaliação apagada.',
     confirm: {
       title: 'Apagar avaliação?',
-      message: 'A avaliação some do perfil do prestador.',
+      message: 'A avaliação some do perfil do prestador e sai da nota dele.',
       confirmLabel: 'Apagar',
     },
   },

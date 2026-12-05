@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import Link from 'next/link'
-import { StatusPill } from '@/components/ui/badges'
+import { ReviewStatusPill, StatusPill } from '@/components/ui/badges'
 import { buttonClasses } from '@/components/ui/button'
 import { Card, EmptyState } from '@/components/ui/card'
 import { ChipRow, chipClasses } from '@/components/ui/chip'
@@ -34,7 +34,12 @@ export function Dashboard({ tab, data }: { tab: AdminTab; data: Data }) {
   const pending = data.providers.filter((p) => p.status === 'pending')
   const approved = data.providers.filter((p) => p.status === 'approved')
   const others = data.providers.filter((p) => p.status === 'paused' || p.status === 'rejected')
-  const avgAll = data.reviews.length ? data.reviews.reduce((s, r) => s + r.stars, 0) / data.reviews.length : 0
+  // A nota e a contagem do painel seguem o que os clientes veem: só avaliações aprovadas.
+  const publishedReviews = data.reviews.filter((r) => r.status === 'approved')
+  const pendingReviews = data.reviews.filter((r) => r.status === 'pending')
+  const avgAll = publishedReviews.length
+    ? publishedReviews.reduce((s, r) => s + r.stars, 0) / publishedReviews.length
+    : 0
 
   const counts: Record<AdminTab, number> = {
     pendentes: pending.length,
@@ -61,9 +66,10 @@ export function Dashboard({ tab, data }: { tab: AdminTab; data: Data }) {
         <Stat label="Aguardando aprovação" value={pending.length} className="text-accent" />
         <Stat label="Prestadores no ar" value={approved.length} className="text-primary" />
         <Stat
-          label="Avaliações"
-          value={data.reviews.length}
-          note={data.reviews.length ? `média ★ ${formatRating(avgAll)}` : 'sem avaliações'}
+          label="Avaliações publicadas"
+          value={publishedReviews.length}
+          note={publishedReviews.length ? `média ★ ${formatRating(avgAll)}` : 'sem avaliações'}
+          alert={pendingReviews.length ? `${pendingReviews.length} aguardando aprovação` : undefined}
         />
         <Stat label="Pedidos de orçamento" value={data.quotes.length} />
       </div>
@@ -78,7 +84,11 @@ export function Dashboard({ tab, data }: { tab: AdminTab; data: Data }) {
             aria-current={tab === t ? 'page' : undefined}
             className={chipClasses(tab === t)}
           >
-            {ADMIN_TAB_LABEL[t]} <span className="text-xs opacity-70">{counts[t]}</span>
+            {ADMIN_TAB_LABEL[t]}{' '}
+            <span className="text-xs opacity-70">
+              {counts[t]}
+              {t === 'avaliacoes' && pendingReviews.length > 0 && ` · ${pendingReviews.length} p/ aprovar`}
+            </span>
           </Link>
         ))}
       </ChipRow>
@@ -102,12 +112,26 @@ export function Dashboard({ tab, data }: { tab: AdminTab; data: Data }) {
   )
 }
 
-function Stat({ label, value, note, className }: { label: string; value: number; note?: string; className?: string }) {
+function Stat({
+  label,
+  value,
+  note,
+  alert,
+  className,
+}: {
+  label: string
+  value: number
+  note?: string
+  /** Aviso que pede ação do admin (ex.: avaliações esperando aprovação). */
+  alert?: string
+  className?: string
+}) {
   return (
     <Card>
       <div className="text-[13px] font-medium text-muted">{label}</div>
       <div className={clsx('mt-1 text-[28px] leading-[1.1] font-bold', className)}>{value}</div>
       {note && <div className="text-[13px] text-muted">{note}</div>}
+      {alert && <div className="text-[13px] font-semibold text-accent">{alert}</div>}
     </Card>
   )
 }
@@ -327,10 +351,10 @@ function ReviewsTable({ reviews }: { reviews: AdminReview[] }) {
   return (
     <TableCard
       title="Avaliações"
-      note="Apague avaliações ofensivas ou falsas."
+      note="As novas esperam aqui: só as aprovadas aparecem no perfil e contam na nota. Rejeite as ofensivas ou falsas."
       empty={reviews.length ? undefined : 'Nenhuma avaliação ainda.'}
     >
-      <Head cols={['Data', 'Prestador', 'Autor', 'Nota', 'Comentário', 'Ações']} />
+      <Head cols={['Data', 'Prestador', 'Autor', 'Nota', 'Comentário', 'Status', 'Ações']} />
       <tbody role="rowgroup" className="narrow:block">
         {reviews.map((r) => (
           <Tr key={r.id}>
@@ -344,10 +368,24 @@ function ReviewsTable({ reviews }: { reviews: AdminReview[] }) {
               </span>
             </Td>
             <Td label="Comentário">{r.comment || '—'}</Td>
+            <Td label="Status">
+              <ReviewStatusPill status={r.status} />
+            </Td>
             <ActionsTd>
-              <AdminActionButton kind="delete-review" id={r.id} variant="ghostDanger">
-                Apagar
-              </AdminActionButton>
+              {r.status === 'pending' ? (
+                <>
+                  <AdminActionButton kind="approve-review" id={r.id} variant="success">
+                    ✓ Aprovar
+                  </AdminActionButton>
+                  <AdminActionButton kind="reject-review" id={r.id} variant="ghostDanger">
+                    Rejeitar
+                  </AdminActionButton>
+                </>
+              ) : (
+                <AdminActionButton kind="delete-review" id={r.id} variant="ghostDanger">
+                  Apagar
+                </AdminActionButton>
+              )}
             </ActionsTd>
           </Tr>
         ))}

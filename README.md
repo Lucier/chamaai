@@ -136,6 +136,10 @@ Depois entre em `/admin` (o link não aparece no menu), faça um cadastro de tes
 - **As fotos passam pelo app** (`/uploads/…` lê do bucket privado com a chave de servidor), porque a regra "só prestador aprovado aparece" mora no app. A resposta vai com
   `s-maxage=3600`, então o cache da Vercel absorve quase todas as visitas; uma foto de prestador recusado ou apagado pode continuar visível por até 1 h nesse cache.
 - **Conexões com o banco**: cada instância abre até 5 (`DB_POOL_MAX`) pelo pooler, e `@vercel/functions` fecha as ociosas antes de a instância congelar.
+- **Bloqueio de robôs (Vercel BotID) só existe aqui**: cadastro, login do admin, avaliação e pedido de orçamento passam por `isBot()` (`src/server/bot.ts`), e o navegador anexa
+  o desafio invisível (`src/instrumentation-client.ts`). Fora da Vercel (Docker, `next start`) os dois lados ficam desligados de propósito: o script do desafio é servido pela plataforma e,
+  sem ele, o `fetch` instrumentado travava os envios em "Enviando…". O lado do navegador liga por `BOTID_ENABLED`, fixado **no build** por `next.config.ts` (`VERCEL` definida ⇒ liga),
+  e `src/server/bot.test.ts` trava esse desenho. Se criar outro envio público, liste-o em `instrumentation-client.ts` **e** chame `isBot()` no servidor.
 - **Planos**: o plano Hobby da Vercel é só para uso não comercial; e projetos gratuitos do Supabase são **pausados após uma semana sem uso**. Confira os termos antes de publicar.
 
 ### Rotação de chaves e segredos
@@ -322,9 +326,14 @@ ganha uma política `app_access` por tabela em `npm run db:app-role` (por isso r
 
 ## Avaliações: anti-abuso
 
+**Moderação prévia:** toda avaliação nova entra como `pending` (migração `0007`) e **não aparece para ninguém** (nem no perfil, nem na nota, nem na contagem) até o admin
+aprovar na aba **Avaliações** do painel. Rejeitar apaga a avaliação. As que já existiam antes da migração foram marcadas como aprovadas. A consulta pública
+(`getReviews` e a nota do prestador em `PROVIDER_SELECT`) filtra `status = 'approved'`, e `src/server/review-moderation.test.ts` trava isso. O padrão da coluna é `pending`:
+um `insert` que esqueça o status cai na moderação, não no ar (por isso o `seed` grava `approved` de propósito).
+
 "Uma por aparelho" depende de um cookie que o usuário apaga quando quer, então há travas que não dependem dele: no máximo 2 avaliações por IP para o
-mesmo prestador a cada 24 h, 10 por IP por hora no total e um teto de **5 avaliações novas por prestador por hora** (no banco). Isso limita campanhas de
-avaliações falsas, mas não as impede por completo: o admin continua podendo apagar avaliações, e uma moderação prévia seria o próximo passo.
+mesmo prestador a cada 24 h, 10 por IP por hora no total e um teto de **5 avaliações novas por prestador por hora** (no banco, contando as pendentes). Com a moderação,
+uma campanha de avaliações falsas já não chega a mudar a nota, mas ainda pode encher a fila do admin.
 
 ## Limites de tamanho das entradas
 
@@ -405,7 +414,7 @@ src/components/       ui/, layout/, search/, profile/, register/, admin/
 
 - **Sem paginação**: a busca lista todos os aprovados (igual ao protótipo). Com centenas de prestadores, pagine em `searchProviders`.
 - **Limites de tentativas no Postgres**: cada checagem é uma consulta ao banco (janela fixa por chave). Só a **busca** usa um limitador em memória, por instância, porque acontece a cada tecla; ela é um freio de custo, não de abuso (para freio de verdade, use as regras de rate limit do Firewall da Vercel).
-- **Avaliações sem moderação prévia**: entram publicadas na hora (há as travas de abuso acima). Aprovar antes de publicar exigiria status na tabela `reviews` e uma aba no painel.
+- **A moderação de avaliações é manual**: o admin precisa abrir a aba Avaliações para aprovar (o painel avisa quantas esperam). Não há e-mail nem notificação de avaliação nova.
 - **Fotos**: com `STORAGE_DRIVER=local` ficam em disco (uma máquina só). Em escala, use o driver `supabase`, ou um bucket público + CDN para as fotos de aprovados (hoje elas passam pelo app para respeitar a aprovação).
 - Sem recuperação de senha do admin por e-mail (use `npm run admin:create` com o servidor em mãos).
 - O WhatsApp do prestador e o telefone do cliente no orçamento não são verificados por código (SMS/WhatsApp exigiria um serviço externo).

@@ -29,7 +29,10 @@ export type Review = {
   createdAt: string
 }
 
-export type AdminReview = Review & { providerName: string }
+/** `pending` = enviada, esperando o admin aprovar (não aparece para ninguém); `approved` = no perfil do prestador. */
+export type ReviewStatus = 'pending' | 'approved'
+
+export type AdminReview = Review & { providerName: string; status: ReviewStatus }
 
 export type Quote = {
   id: string

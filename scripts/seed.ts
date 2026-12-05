@@ -182,8 +182,9 @@ async function main() {
     }
     for (const [id, provider, author, stars, comment, days] of reviews) {
       await client.query(
-        `insert into reviews (provider_id, author, stars, comment, device_id, created_at)
-         values ($1,$2,$3,$4,$5, now() - make_interval(days => $6::int))`,
+        // 'approved' de propósito: o padrão da coluna é 'pending' (moderação), e dados de exemplo precisam aparecer.
+        `insert into reviews (provider_id, author, stars, comment, device_id, status, created_at)
+         values ($1,$2,$3,$4,$5, 'approved', now() - make_interval(days => $6::int))`,
         [ids.get(provider), author, stars, comment || null, `seed-review-${id}`, days],
       )
     }

@@ -124,6 +124,10 @@ export async function setProviderStatus(id: unknown, status: unknown): Promise<A
   return { ok: true }
 }
 
+/** Publica uma avaliação que estava esperando moderação (ela passa a contar na nota do prestador). */
+export async function approveReview(id: unknown): Promise<ActionResult> {
+  return remove(id, db.approveReview)
+}
 export async function deleteProvider(id: unknown): Promise<ActionResult> {
   return remove(id, db.deleteProvider)
 }

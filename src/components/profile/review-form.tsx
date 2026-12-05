@@ -34,7 +34,8 @@ export function ReviewForm({ providerId }: { providerId: string }) {
         setErrors(res.fieldErrors ?? {})
         return toast(res.message, 'error')
       }
-      toast('Obrigado! Sua avaliação foi publicada.', 'success')
+      // Toda avaliação passa pela aprovação do admin antes de aparecer (por isso não dizemos "publicada").
+      toast('Obrigado! Sua avaliação foi enviada e aparece no perfil assim que for aprovada.', 'success')
       setStars(0)
       setAuthor('')
       setComment('')
@@ -46,6 +47,7 @@ export function ReviewForm({ providerId }: { providerId: string }) {
     <InnerBox className="mt-8">
       <form onSubmit={onSubmit} noValidate>
         <h3>Deixe sua avaliação</h3>
+        <p className="mt-1 text-[13px] text-muted">Ela aparece no perfil depois de ser aprovada.</p>
         <div className="mt-4 flex flex-col gap-4">
           <Field
             label={
@@ -109,7 +111,7 @@ export function ReviewForm({ providerId }: { providerId: string }) {
           />
           <div className="flex sm:justify-end">
             <Button type="submit" block className="sm:w-auto" disabled={pending}>
-              {pending ? 'Publicando…' : 'Publicar avaliação'}
+              {pending ? 'Enviando…' : 'Enviar avaliação'}
             </Button>
           </div>
         </div>

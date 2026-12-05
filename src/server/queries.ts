@@ -1,7 +1,7 @@
 import 'server-only'
 import { normalizeText } from '@/lib/format'
 import type { SearchFilters } from '@/lib/schemas'
-import type { AdminReview, ProviderWithRating, Quote, Review } from '@/lib/types'
+import type { AdminReview, ProviderWithRating, Quote, Review, ReviewStatus } from '@/lib/types'
 import type { ProviderStatus } from '@/lib/constants'
 import { requireAdmin } from './auth'
 import { query, queryOne } from './db'
@@ -32,7 +32,7 @@ const PROVIDER_SELECT = `
     from providers p
     left join (
       select provider_id, avg(stars)::float8 as avg_stars, count(*)::int as review_count
-        from reviews group by provider_id
+        from reviews where status = 'approved' group by provider_id
     ) r on r.provider_id = p.id`
 
 function mapProvider(r: ProviderRow): ProviderWithRating {
@@ -135,6 +135,7 @@ type ReviewRow = {
   comment: string | null
   created_at: Date
   provider_name?: string
+  status?: ReviewStatus
 }
 
 const mapReview = (r: ReviewRow): Review => ({
@@ -146,10 +147,11 @@ const mapReview = (r: ReviewRow): Review => ({
   createdAt: r.created_at.toISOString(),
 })
 
+/** Avaliações PÚBLICAS do prestador: só as aprovadas pelo admin. */
 export async function getReviews(providerId: string): Promise<Review[]> {
   const rows = await query<ReviewRow>(
     `select id, provider_id, author, stars, comment, created_at
-       from reviews where provider_id = $1 order by created_at desc`,
+       from reviews where provider_id = $1 and status = 'approved' order by created_at desc`,
     [providerId],
   )
   return rows.map(mapReview)
@@ -168,9 +170,10 @@ export async function getAdminData(): Promise<{
   const [providers, reviews, quotes] = await Promise.all([
     query<ProviderRow>(`${PROVIDER_SELECT} order by p.created_at desc`),
     query<ReviewRow>(
-      `select r.id, r.provider_id, r.author, r.stars, r.comment, r.created_at, p.name as provider_name
+      // As que esperam aprovação vêm primeiro: é o que o admin precisa ver.
+      `select r.id, r.provider_id, r.author, r.stars, r.comment, r.created_at, r.status, p.name as provider_name
          from reviews r join providers p on p.id = r.provider_id
-        order by r.created_at desc`,
+        order by (r.status = 'pending') desc, r.created_at desc`,
     ),
     query<{
       id: string
@@ -192,7 +195,11 @@ export async function getAdminData(): Promise<{
   return {
     quoteRetentionDays: getEnv().QUOTE_RETENTION_DAYS,
     providers: providers.map(mapProvider),
-    reviews: reviews.map((r) => ({ ...mapReview(r), providerName: r.provider_name ?? '(removido)' })),
+    reviews: reviews.map((r) => ({
+      ...mapReview(r),
+      providerName: r.provider_name ?? '(removido)',
+      status: r.status ?? 'approved',
+    })),
     quotes: quotes.map((q) => ({
       id: q.id,
       providerId: q.provider_id,

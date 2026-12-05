@@ -37,8 +37,9 @@ export type NewReview = { providerId: string; author: string; stars: number; com
 export const MAX_REVIEWS_PER_PROVIDER_HOUR = 5
 
 /**
- * "created" = publicada; "duplicate" = esse aparelho já avaliou; "unavailable" = prestador inexistente/não aprovado;
- * "busy" = o prestador já recebeu avaliações demais na última hora.
+ * "created" = recebida e GUARDADA PARA MODERAÇÃO (só aparece depois que o admin aprova); "duplicate" = esse aparelho já
+ * avaliou; "unavailable" = prestador inexistente/não aprovado; "busy" = o prestador já recebeu avaliações demais na
+ * última hora (pendentes também contam).
  */
 export async function insertReview(r: NewReview): Promise<'created' | 'duplicate' | 'unavailable' | 'busy'> {
   const recent = await queryOne<{ n: number }>(
@@ -48,8 +49,8 @@ export async function insertReview(r: NewReview): Promise<'created' | 'duplicate
   if ((recent?.n ?? 0) >= MAX_REVIEWS_PER_PROVIDER_HOUR) return 'busy'
   try {
     const row = await queryOne(
-      `insert into reviews (provider_id, author, stars, comment, device_id)
-       select p.id, $2, $3, $4, $5 from providers p where p.id = $1 and p.status = 'approved'
+      `insert into reviews (provider_id, author, stars, comment, device_id, status)
+       select p.id, $2, $3, $4, $5, 'pending' from providers p where p.id = $1 and p.status = 'approved'
        returning id`,
       [r.providerId, r.author, r.stars, r.comment, r.deviceId],
     )
@@ -58,6 +59,11 @@ export async function insertReview(r: NewReview): Promise<'created' | 'duplicate
     if ((err as { code?: string }).code === PG_UNIQUE_VIOLATION) return 'duplicate'
     throw err
   }
+}
+
+/** Publica uma avaliação que esperava moderação. Devolve false se ela não existe (talvez já tenha sido apagada). */
+export async function approveReview(id: string): Promise<boolean> {
+  return (await queryOne("update reviews set status = 'approved' where id = $1 returning id", [id])) !== null
 }
 
 export async function deleteReview(id: string): Promise<boolean> {
