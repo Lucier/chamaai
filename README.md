@@ -138,6 +138,25 @@ Depois entre em `/admin` (o link não aparece no menu), faça um cadastro de tes
 - **Conexões com o banco**: cada instância abre até 5 (`DB_POOL_MAX`) pelo pooler, e `@vercel/functions` fecha as ociosas antes de a instância congelar.
 - **Planos**: o plano Hobby da Vercel é só para uso não comercial; e projetos gratuitos do Supabase são **pausados após uma semana sem uso**. Confira os termos antes de publicar.
 
+### Rotação de chaves e segredos
+
+**Quando trocar:** na hora, se qualquer segredo passou por conversa, print, tela compartilhada, e-mail ou commit, ou se alguém que o conhecia saiu do projeto; fora isso,
+de tempos em tempos. O repositório é **público**: se um segredo chegar a ser commitado, considere-o vazado, **troque primeiro** (reescrever o histórico não adianta, há forks
+e caches) e só depois limpe. O GitHub tem *secret scanning* e *push protection* ligados, mas só pegam formatos conhecidos.
+
+Os valores na Vercel são **Secret** (ocultos, não saem nem em `vercel env pull`): guarde cada valor novo no seu gerenciador de senhas antes de colocá-lo lá.
+Mudar variável **só vale no próximo deploy** (`git push` ou `vercel redeploy`). Depois de qualquer rotação, confira: `curl https://<seu-dominio>/api/health` → `ok`,
+entre em `/admin` e abra a foto de um prestador aprovado.
+
+| Segredo | Como trocar | O que acontece |
+| ------- | ----------- | -------------- |
+| `JWT_SECRET` | `openssl rand -base64 48` → `vercel env rm JWT_SECRET production` → `vercel env add JWT_SECRET production` → deploy | **Todas as sessões do admin caem** (e os cookies de "dispositivo confiável"); é só entrar de novo. Não há período de convivência entre a chave velha e a nova. |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase → **Settings → API Keys**: crie uma secret key **nova** (`sb_secret_…`), troque na Vercel, faça o deploy, confira que as fotos abrem e **só então** apague a antiga | Sem queda, se essa ordem for seguida. Revogar antes do deploy derruba as fotos até o deploy terminar. |
+| Senha do usuário do app (`chamaai_app`) | gere com `openssl rand -hex 24`; no `.env` local ponha em `APP_DB_PASSWORD` e rode `npm run db:app-role` (confira o `• Banco alvo:` que ele imprime); em seguida troque a senha dentro de `DATABASE_URL` na Vercel e faça o deploy | A senha nova vale **assim que o script roda**: o site no ar não abre conexões novas até o deploy terminar. Deixe a `DATABASE_URL` nova pronta e faça os dois passos em seguida. |
+| Senha do dono do banco (`postgres`) | Supabase → **Database → Settings → Reset database password**; atualize `MIGRATE_DATABASE_URL` no `.env` **local** | O app não usa esse usuário: o site não é afetado. |
+| Senha do admin | no painel, **Segurança da conta → Trocar senha** (as sessões dos outros aparelhos caem); se suspeitar de roubo de sessão, use também **Sair de todos os aparelhos** | O navegador atual continua logado. |
+| `DATABASE_SSL_CA` | a raiz atual (*Supabase Root 2021 CA*) **vence em 26/04/2031**. Baixe a nova em **Database → Settings → SSL Configuration**, compare a impressão digital (`openssl x509 -in arquivo.crt -noout -fingerprint -sha256`) com a que o servidor apresenta (`openssl s_client -starttls postgres -connect <host-do-pooler>:6543 -showcerts`) e troque na Vercel | Se o Supabase anunciar uma raiz nova, **cole as duas no mesmo valor** (PEMs um depois do outro) durante a transição: o `pg` aceita várias, e o site não cai. Um certificado errado derruba a conexão com o banco. |
+
 ## Variáveis de ambiente
 
 | Variável            | Padrão        | Para quê                                                              |

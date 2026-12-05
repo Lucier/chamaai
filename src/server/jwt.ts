@@ -1,3 +1,4 @@
+import 'server-only'
 import { jwtVerify, SignJWT } from 'jose'
 import { getJwtSecret } from './env'
 

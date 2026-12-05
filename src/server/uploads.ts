@@ -1,3 +1,4 @@
+import 'server-only'
 import sharp from 'sharp'
 import { MAX_PHOTO_BYTES, MAX_PHOTOS } from '@/lib/constants'
 import { EXT_MIME, getStorage, type Ext } from './storage'
