@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState, useTransition } from 'react'
 import { SORT_LABEL, SORT_VALUES } from '@/lib/constants'
 import type { SearchFilters as Filters } from '@/lib/schemas'
-import { CLEAR_SEARCH_EVENT, searchHref } from '@/lib/search-url'
+import { CLEAR_SEARCH_EVENT, reconcileSearchEcho, searchHref } from '@/lib/search-url'
 import { SelectField, TextField } from '@/components/ui/fields'
 
 type Props = { filters: Filters; categories: string[]; cities: string[] }
@@ -23,19 +23,23 @@ export function SearchFilters({ filters, categories, cities }: Props) {
     filtersRef.current = filters
     // A URL mudou. Se for o eco de uma busca que eu mesmo disparei, não mexo no campo (o usuário pode já
     // ter digitado mais). Se for externa (clique no logo, botão voltar/avançar), alinho o campo com a URL.
-    const i = pushedQ.current.indexOf(filters.q)
-    if (i >= 0) {
-      pushedQ.current = pushedQ.current.slice(i + 1)
-    } else if (filters.q !== qRef.current) {
+    const r = reconcileSearchEcho(pushedQ.current, filters.q, qRef.current)
+    pushedQ.current = r.pushed
+    if (r.sync) {
       clearTimeout(timer.current)
-      pushedQ.current = []
       qRef.current = filters.q
       setQ(filters.q)
     }
   }, [filters])
 
   const go = (patch: Partial<Filters>) => {
+    // Vai para a URL sem espaços nas pontas, igual ao que o servidor devolve nas props. Mandar "pintor " e
+    // receber "pintor" de volta fazia o campo ser reescrito e o espaço digitado sumir.
     const next = { ...filtersRef.current, q: qRef.current, ...patch }
+    next.q = next.q.trim()
+    // Só espaço mudou no texto (ex.: acabou de digitar o espaço depois de uma palavra): a busca é a mesma.
+    const lastSent = pushedQ.current[pushedQ.current.length - 1] ?? filtersRef.current.q
+    if (Object.keys(patch).length === 0 && next.q === lastSent) return
     pushedQ.current.push(next.q)
     startTransition(() => router.replace(searchHref(next), { scroll: false }))
   }
