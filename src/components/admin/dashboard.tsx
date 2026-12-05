@@ -4,6 +4,7 @@ import { ReviewStatusPill, StatusPill } from '@/components/ui/badges'
 import { buttonClasses } from '@/components/ui/button'
 import { Card, EmptyState } from '@/components/ui/card'
 import { ChipRow, chipClasses } from '@/components/ui/chip'
+import { Pager } from '@/components/ui/pager'
 import { Cover } from '@/components/ui/provider-visuals'
 import { ADMIN_TAB_LABEL, ADMIN_TAB_VALUES, categoryIcon, type AdminTab } from '@/lib/constants'
 import {
@@ -15,39 +16,39 @@ import {
   hashColor,
   isPriceOnRequest,
 } from '@/lib/format'
+import type { Paged } from '@/lib/pagination'
 import type { AdminReview, ProviderWithRating, Quote } from '@/lib/types'
 import { whatsappLink } from '@/lib/whatsapp'
+import type { AdminSummary, AdminView } from '@/server/queries'
 import { AdminActionButton } from './action-button'
 import { AccountPanel } from './account-panel'
 import { AdminToolbar } from './toolbar'
 
-type Data = {
-  providers: ProviderWithRating[]
-  reviews: AdminReview[]
-  quotes: Quote[]
-  quoteRetentionDays: number
-}
-
 const priceText = (p: ProviderWithRating) => (isPriceOnRequest(p) ? 'A combinar' : formatBRL(p.price))
 
-export function Dashboard({ tab, data }: { tab: AdminTab; data: Data }) {
-  const pending = data.providers.filter((p) => p.status === 'pending')
-  const approved = data.providers.filter((p) => p.status === 'approved')
-  const others = data.providers.filter((p) => p.status === 'paused' || p.status === 'rejected')
-  // A nota e a contagem do painel seguem o que os clientes veem: só avaliações aprovadas.
-  const publishedReviews = data.reviews.filter((r) => r.status === 'approved')
-  const pendingReviews = data.reviews.filter((r) => r.status === 'pending')
-  const avgAll = publishedReviews.length
-    ? publishedReviews.reduce((s, r) => s + r.stars, 0) / publishedReviews.length
-    : 0
+/** Endereço de uma página de uma aba do painel (a aba "pendentes" é a padrão e fica sem ?aba=). */
+function tabHref(tab: AdminTab, pagina = 1) {
+  const p = new URLSearchParams()
+  if (tab !== 'pendentes') p.set('aba', tab)
+  if (pagina > 1) p.set('pagina', String(pagina))
+  const qs = p.toString()
+  return qs ? `/admin?${qs}` : '/admin'
+}
 
+/**
+ * Painel: `summary` traz os totais de TODAS as abas (números e avisos) e `view` só a página aberta de uma aba. Os totais
+ * vêm do banco: o painel não carrega mais todos os registros para contar.
+ */
+export function Dashboard({ tab, summary, view }: { tab: AdminTab; summary: AdminSummary; view: AdminView }) {
   const counts: Record<AdminTab, number> = {
-    pendentes: pending.length,
-    aprovados: approved.length,
-    outros: others.length,
-    avaliacoes: data.reviews.length,
-    orcamentos: data.quotes.length,
+    pendentes: summary.providersPending,
+    aprovados: summary.providersApproved,
+    outros: summary.providersOther,
+    avaliacoes: summary.reviewsPending + summary.reviewsPublished,
+    orcamentos: summary.quotes,
   }
+  // Cada aba abre na página 1 (o link da aba não leva ?pagina=); o paginador leva para #lista, o início da lista.
+  const pageHref = (n: number) => `${tabHref(tab, n)}#lista`
 
   return (
     <div>
@@ -63,22 +64,22 @@ export function Dashboard({ tab, data }: { tab: AdminTab; data: Data }) {
       </div>
 
       <div className="mt-6 grid grid-cols-2 gap-3 sm:gap-4 wide:grid-cols-4">
-        <Stat label="Aguardando aprovação" value={pending.length} className="text-accent" />
-        <Stat label="Prestadores no ar" value={approved.length} className="text-primary" />
+        <Stat label="Aguardando aprovação" value={summary.providersPending} className="text-accent" />
+        <Stat label="Prestadores no ar" value={summary.providersApproved} className="text-primary" />
         <Stat
           label="Avaliações publicadas"
-          value={publishedReviews.length}
-          note={publishedReviews.length ? `média ★ ${formatRating(avgAll)}` : 'sem avaliações'}
-          alert={pendingReviews.length ? `${pendingReviews.length} aguardando aprovação` : undefined}
+          value={summary.reviewsPublished}
+          note={summary.reviewsAvg !== null ? `média ★ ${formatRating(summary.reviewsAvg)}` : 'sem avaliações'}
+          alert={summary.reviewsPending ? `${summary.reviewsPending} aguardando aprovação` : undefined}
         />
-        <Stat label="Pedidos de orçamento" value={data.quotes.length} />
+        <Stat label="Pedidos de orçamento" value={summary.quotes} />
       </div>
 
       <ChipRow className="mt-8">
         {ADMIN_TAB_VALUES.map((t) => (
           <Link
             key={t}
-            href={t === 'pendentes' ? '/admin' : `/admin?aba=${t}`}
+            href={tabHref(t)}
             replace
             scroll={false}
             aria-current={tab === t ? 'page' : undefined}
@@ -87,26 +88,32 @@ export function Dashboard({ tab, data }: { tab: AdminTab; data: Data }) {
             {ADMIN_TAB_LABEL[t]}{' '}
             <span className="text-xs opacity-70">
               {counts[t]}
-              {t === 'avaliacoes' && pendingReviews.length > 0 && ` · ${pendingReviews.length} p/ aprovar`}
+              {t === 'avaliacoes' && summary.reviewsPending > 0 && ` · ${summary.reviewsPending} p/ aprovar`}
             </span>
           </Link>
         ))}
       </ChipRow>
 
-      <div className="mt-4 flex flex-col gap-4">
-        {tab === 'pendentes' && <PendingList providers={pending} />}
-        {tab === 'aprovados' && (
-          <ProvidersTable title="Prestadores aprovados" note="Estes aparecem para os clientes." providers={approved} />
+      {/* scroll-mt: o paginador volta para cá (#lista) sem esconder o início da lista atrás do topo da página. */}
+      <div id="lista" className="mt-4 flex scroll-mt-4 flex-col gap-4">
+        {view.kind === 'providers' && tab === 'pendentes' && <PendingList page={view.page} />}
+        {view.kind === 'providers' && tab === 'aprovados' && (
+          <ProvidersTable
+            title="Prestadores aprovados"
+            note="Estes aparecem para os clientes."
+            providers={view.page.items}
+          />
         )}
-        {tab === 'outros' && (
+        {view.kind === 'providers' && tab === 'outros' && (
           <ProvidersTable
             title="Pausados e recusados"
             note="Estes não aparecem para os clientes. Você pode reativar quando quiser."
-            providers={others}
+            providers={view.page.items}
           />
         )}
-        {tab === 'avaliacoes' && <ReviewsTable reviews={data.reviews} />}
-        {tab === 'orcamentos' && <QuotesTable quotes={data.quotes} retentionDays={data.quoteRetentionDays} />}
+        {view.kind === 'reviews' && <ReviewsTable reviews={view.page.items} />}
+        {view.kind === 'quotes' && <QuotesTable quotes={view.page.items} retentionDays={summary.quoteRetentionDays} />}
+        <Pager info={view.page} href={pageHref} label="Páginas da lista" className="mt-0" />
       </div>
     </div>
   )
@@ -138,7 +145,8 @@ function Stat({
 
 /* ---------------- Pendentes ---------------- */
 
-function PendingList({ providers }: { providers: ProviderWithRating[] }) {
+function PendingList({ page }: { page: Paged<ProviderWithRating> }) {
+  const providers = page.items
   if (!providers.length) {
     return (
       <EmptyState icon="🎉" title="Tudo em dia!">

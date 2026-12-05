@@ -2,19 +2,21 @@ import { CategoryTag, Rating, StatusPill, Stars } from '@/components/ui/badges'
 import { InnerBox } from '@/components/ui/card'
 import { PinIcon } from '@/components/ui/icons'
 import { Price } from '@/components/ui/provider-visuals'
-import { formatDate, formatRating, pluralize } from '@/lib/format'
+import { formatRating, pluralize } from '@/lib/format'
 import type { ProviderWithRating } from '@/lib/types'
-import { getReviews } from '@/server/queries'
+import { getReviewDistribution, getReviewsPage } from '@/server/queries'
 import { Gallery } from './gallery'
 import { ProfileActions } from './profile-actions'
 import { ReviewForm } from './review-form'
+import { ReviewList } from './review-list'
 
 /** Conteúdo do perfil — compartilhado entre o modal (rota interceptada) e a página /prestador/[id]. */
 export async function ProfileView({ provider: p }: { provider: ProviderWithRating }) {
-  const reviews = await getReviews(p.id)
+  // Só a primeira página das avaliações vem aqui (o resto, em "Ver mais"); o gráfico de notas vem do banco, não da lista.
+  const [reviews, stars] = await Promise.all([getReviewsPage(p.id, 1), getReviewDistribution(p.id)])
   const approved = p.status === 'approved'
   const firstName = p.name.split(' ')[0]
-  const distribution = [5, 4, 3, 2, 1].map((n) => [n, reviews.filter((r) => r.stars === n).length] as const)
+  const distribution = ([5, 4, 3, 2, 1] as const).map((n) => [n, stars[n]] as const)
 
   return (
     <article>
@@ -69,18 +71,12 @@ export async function ProfileView({ provider: p }: { provider: ProviderWithRatin
             <p className="mt-2 mb-4 text-muted">Ainda sem avaliações. Contratou {firstName}? Conte como foi!</p>
           )}
 
-          <div>
-            {reviews.map((r) => (
-              <div key={r.id} className="border-t border-[#eef1f2] py-4 first:border-t-0 first:pt-0">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <strong>{r.author}</strong>
-                  <span className="text-[13px] text-muted">{formatDate(r.createdAt)}</span>
-                </div>
-                <Stars value={r.stars} />
-                {r.comment && <p className="mt-1.5">{r.comment}</p>}
-              </div>
-            ))}
-          </div>
+          <ReviewList
+            key={`${p.id}:${reviews.total}`}
+            providerId={p.id}
+            initial={reviews.items}
+            total={reviews.total}
+          />
 
           {approved && <ReviewForm providerId={p.id} />}
         </section>

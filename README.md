@@ -188,16 +188,38 @@ entre em `/admin` e abra a foto de um prestador aprovado.
 
 | Tela do protótipo        | Rota                          | Observações                                                                                   |
 | ------------------------ | ----------------------------- | --------------------------------------------------------------------------------------------- |
-| Aba "Encontrar serviço"  | `/`                           | Filtros no URL (`?q=&categoria=&cidade=&ordem=`) — compartilháveis, voltar/avançar funcionam |
+| Aba "Encontrar serviço"  | `/`                           | Filtros no URL (`?q=&categoria=&cidade=&ordem=&pagina=`) — compartilháveis, voltar/avançar funcionam |
 | Modal de perfil          | `/prestador/[id]`             | **Rota interceptada**: abre como modal por cima da busca/admin e, em link direto/recarga, vira página cheia |
 | Aba "Sou prestador"      | `/cadastro`                   | Fotos reduzidas no navegador (1280 px, JPEG) antes do envio; o envio é `POST /api/cadastro` (rota, não Server Action) |
-| Admin (login + painel)   | `/admin?aba=…`                | Sem link no menu: acesse digitando `/admin`. `aba` = `pendentes` (padrão), `aprovados`, `outros`, `avaliacoes`, `orcamentos` |
+| Admin (login + painel)   | `/admin?aba=…&pagina=…`       | Sem link no menu: acesse digitando `/admin`. `aba` = `pendentes` (padrão), `aprovados`, `outros`, `avaliacoes`, `orcamentos` |
 | Estados de erro / vazio  | `error.tsx`, `not-found.tsx`, estados em `results.tsx` | Mesmos textos do protótipo                                       |
 
 Funcionalidades preservadas: busca sem acento com todas as palavras, ordenação (nota, menor preço com "a combinar" no fim, recentes),
 chips com contagem, "pedir orçamento" (abre o WhatsApp com a mensagem pronta e guarda uma cópia para o admin), compartilhar
 (Web Share / copiar link), avaliações com distribuição por estrelas (uma por aparelho), moderação (aprovar, recusar, pausar,
 reativar, excluir com confirmação), apagar avaliações/orçamentos, impressão/PDF do painel, layout responsivo.
+
+## Paginação
+
+Toda lista de registros é paginada **no banco** (`limit`/`offset`, com `count(*)` para o total; nunca se carrega a tabela inteira). Os tamanhos ficam em
+`PAGE_SIZE` (`src/lib/pagination.ts`):
+
+| Lista | Por página | Como navega |
+| --- | --- | --- |
+| Busca pública (`/`) | 12 | `?pagina=N` (a página 1 não aparece na URL); trocar qualquer filtro volta à página 1 |
+| Admin: cadastros pendentes | 10 (cartões grandes) | `?aba=pendentes&pagina=N` |
+| Admin: aprovados, pausados/recusados, avaliações, orçamentos | 20 | `?aba=…&pagina=N` |
+| Avaliações no perfil | 10 | botão **Ver mais avaliações** (Server Action `loadMoreReviews`), sem mudar a URL: o perfil abre como modal e não pode virar outra página |
+
+- O paginador (`src/components/ui/pager.tsx`) são **links comuns**: funciona sem JavaScript, o botão voltar anda pelas páginas e cada página tem URL própria.
+  No celular mostra "Página X de Y" no lugar da fileira de números.
+- A página pedida é **limitada ao intervalo válido**: `?pagina=999` mostra a última e `?pagina=abc` (ou acima de `MAX_PAGE`) mostra a primeira. Uma lista que
+  encolheu (o admin aprovou o último cadastro da página 3) não deixa uma página vazia para trás.
+- Toda ordenação desempata por `id`, senão registros empatados (mesmo preço, mesma data) trocariam de lugar entre as páginas e um prestador apareceria duas
+  vezes ou nenhuma.
+- Os totais do painel (chips das abas e cartões de estatística) vêm de **uma consulta de contagem**, não do tamanho da página carregada.
+  No perfil, a nota média e o gráfico de 5★ a 1★ também vêm do banco, então valem para todas as avaliações, não só para as 10 da tela.
+- **Imprimir / PDF** no painel imprime só a página atual da lista (o paginador some na impressão).
 
 ## PWA (app instalável)
 

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { ADMIN_TAB_VALUES, CATEGORY_NAMES, PROVIDER_STATUSES, SORT_VALUES, WHEN_OPTIONS } from './constants'
 import { normalizePhone, parsePrice } from './format'
+import { MAX_PAGE } from './pagination'
 
 /* Schemas compartilhados: o navegador valida para dar resposta imediata
    e o servidor valida de novo (nunca confie só no cliente). */
@@ -216,6 +217,15 @@ export const searchParamsSchema = z.object({
 export type SearchFilters = z.output<typeof searchParamsSchema>
 
 export const adminTabSchema = z.enum(ADMIN_TAB_VALUES).catch('pendentes')
+
+/** "Ver mais avaliações": aqui a página inválida é ERRO (virar a página 1 duplicaria avaliações na tela). */
+export const reviewsPageSchema = z.object({
+  providerId: idSchema,
+  page: z.number().int().min(1).max(MAX_PAGE),
+})
+
+/** Página da lista (?pagina=). Ausente, repetida, não numérica, decimal ou menor que 1 vira a página 1. */
+export const pageParamSchema = z.coerce.number().int().min(1).max(MAX_PAGE).catch(1)
 
 /** Converte fieldErrors do Zod em { campo: primeira mensagem }. */
 export function firstErrors(error: z.ZodError): Record<string, string> {

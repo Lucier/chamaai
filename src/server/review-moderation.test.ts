@@ -39,24 +39,48 @@ beforeEach(() => {
 })
 
 describe('o público só enxerga avaliações aprovadas', () => {
-  it('a lista de avaliações do perfil filtra status = approved', async () => {
-    const { getReviews } = await import('./queries')
-    await getReviews(UUID)
+  it('a lista de avaliações do perfil (e a contagem dela) filtra status = approved', async () => {
+    const { getReviewsPage } = await import('./queries')
+    db.queryOne.mockResolvedValueOnce({ n: 3 }) // há avaliações: a consulta da página roda
+    await getReviewsPage(UUID)
+    expect(sqlOf(db.queryOne)).toMatch(/from reviews where provider_id = \$1 and status = 'approved'/)
     expect(sqlOf(db.query)).toMatch(/from reviews where provider_id = \$1 and status = 'approved'/)
+  })
+
+  it('o gráfico de notas do perfil só conta aprovadas', async () => {
+    const { getReviewDistribution } = await import('./queries')
+    await getReviewDistribution(UUID)
+    expect(sqlOf(db.query)).toMatch(/from reviews where provider_id = \$1 and status = 'approved' group by stars/)
   })
 
   it('a nota e a contagem do prestador (busca e perfil) só somam aprovadas', async () => {
     const { getProvider, searchProviders } = await import('./queries')
+    db.queryOne.mockImplementation(async (sql: string) =>
+      /count\(\*\)::int as n from providers/.test(sql) ? { n: 5 } : null,
+    )
     await getProvider(UUID)
     await searchProviders({ q: '', categoria: '', cidade: '', ordem: 'avaliacao' })
-    const sql = [...db.queryOne.mock.calls, ...db.query.mock.calls].map((c) => String(c[0]))
-    expect(sql.length).toBeGreaterThanOrEqual(2)
+    const sql = [...db.queryOne.mock.calls, ...db.query.mock.calls]
+      .map((c) => String(c[0]))
+      .filter((s) => s.includes('avg_stars')) // as duas consultas que trazem a nota do prestador
+    expect(sql.length).toBe(2)
     for (const s of sql) expect(s).toMatch(/from reviews where status = 'approved' group by provider_id/)
   })
 
   it('o painel do admin vê todas, com as pendentes primeiro', async () => {
     const { getAdminData } = await import('./queries')
-    await getAdminData()
+    db.queryOne.mockResolvedValueOnce({
+      providers_pending: 0,
+      providers_approved: 1,
+      providers_other: 0,
+      reviews_pending: 1,
+      reviews_published: 2,
+      reviews_avg: 4,
+      quotes: 0,
+    })
+    const { summary } = await getAdminData('avaliacoes', 1)
+    // a média e a contagem do painel seguem o que os clientes veem: só as publicadas
+    expect(summary).toMatchObject({ reviewsPending: 1, reviewsPublished: 2, reviewsAvg: 4 })
     const sql = sqlOf(db.query)
     expect(sql).toMatch(/r\.status/)
     expect(sql).toMatch(/order by \(r\.status = 'pending'\) desc/)

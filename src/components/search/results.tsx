@@ -1,8 +1,10 @@
 import Link from 'next/link'
 import { buttonClasses } from '@/components/ui/button'
 import { Card, EmptyState } from '@/components/ui/card'
+import { Pager } from '@/components/ui/pager'
 import { pluralize } from '@/lib/format'
 import type { SearchFilters } from '@/lib/schemas'
+import { searchHref } from '@/lib/search-url'
 import { searchProviders } from '@/server/queries'
 import { clientIp, rateLimitLocal } from '@/server/rate-limit'
 import { ClearFiltersButton } from './clear-filters'
@@ -15,7 +17,15 @@ export function hasActiveFilters(f: SearchFilters) {
 /** Buscas por minuto e por IP. A busca varre a tabela (LIKE '%palavra%'): sem teto, dá para sobrecarregar o banco de graça. */
 const SEARCHES_PER_MINUTE = 300
 
-export async function Results({ filters, totalApproved }: { filters: SearchFilters; totalApproved: number }) {
+export async function Results({
+  filters,
+  pagina,
+  totalApproved,
+}: {
+  filters: SearchFilters
+  pagina: number
+  totalApproved: number
+}) {
   if (!rateLimitLocal(`search:${await clientIp()}`, SEARCHES_PER_MINUTE, 60_000)) {
     return (
       <EmptyState icon="⏳" title="Muitas buscas em pouco tempo" className="mt-6">
@@ -23,9 +33,9 @@ export async function Results({ filters, totalApproved }: { filters: SearchFilte
       </EmptyState>
     )
   }
-  const providers = await searchProviders(filters)
+  const result = await searchProviders(filters, pagina)
   const active = hasActiveFilters(filters)
-  const n = providers.length
+  const n = result.total
 
   return (
     <>
@@ -56,11 +66,14 @@ export async function Results({ filters, totalApproved }: { filters: SearchFilte
             : 'Seja o primeiro a divulgar seu trabalho por aqui.'}
         </EmptyState>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-[repeat(auto-fill,minmax(270px,1fr))]">
-          {providers.map((p) => (
-            <ProviderCard key={p.id} provider={p} />
-          ))}
-        </div>
+        <>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[repeat(auto-fill,minmax(270px,1fr))]">
+            {result.items.map((p) => (
+              <ProviderCard key={p.id} provider={p} />
+            ))}
+          </div>
+          <Pager info={result} href={(n) => `${searchHref(filters, n)}#resultados`} label="Páginas de resultados" />
+        </>
       )}
     </>
   )

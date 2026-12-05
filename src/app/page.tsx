@@ -4,7 +4,7 @@ import { Results, ResultsSkeleton } from '@/components/search/results'
 import { ChipRow, chipClasses } from '@/components/ui/chip'
 import { SearchFilters } from '@/components/search/search-filters'
 import { CATEGORY_NAMES, categoryIcon } from '@/lib/constants'
-import { searchParamsSchema, type SearchFilters as Filters } from '@/lib/schemas'
+import { pageParamSchema, searchParamsSchema, type SearchFilters as Filters } from '@/lib/schemas'
 import { searchHref } from '@/lib/search-url'
 import { getFilterOptions } from '@/server/queries'
 
@@ -13,7 +13,10 @@ export const dynamic = 'force-dynamic'
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> }
 
 export default async function SearchPage({ searchParams }: Props) {
-  const parsed: Filters = searchParamsSchema.parse(await searchParams)
+  const params = await searchParams
+  const parsed: Filters = searchParamsSchema.parse(params)
+  // A página não faz parte dos filtros: mudar qualquer filtro volta para a página 1 (veja searchHref).
+  const pagina = pageParamSchema.parse(params.pagina)
 
   // Opções dos filtros. Valor da URL que não existe mais (ex.: prestador pausado) vira "Todos".
   const options = await getFilterOptions()
@@ -63,8 +66,11 @@ export default async function SearchPage({ searchParams }: Props) {
         ))}
       </ChipRow>
 
-      <Suspense key={JSON.stringify(filters)} fallback={<ResultsSkeleton />}>
-        <Results filters={filters} totalApproved={options.total} />
+      {/* Destino do paginador (#resultados). Fica FORA do Suspense: enquanto a página nova carrega, só o esqueleto existe, e uma
+          âncora dentro dele não seria achada (o navegador voltaria ao topo). */}
+      <div id="resultados" className="scroll-mt-4" />
+      <Suspense key={JSON.stringify({ ...filters, pagina })} fallback={<ResultsSkeleton />}>
+        <Results filters={filters} pagina={pagina} totalApproved={options.total} />
       </Suspense>
     </section>
   )

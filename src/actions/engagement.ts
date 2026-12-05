@@ -1,12 +1,14 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { quoteSchema, reviewSchema, firstErrors } from '@/lib/schemas'
-import type { ActionResult } from '@/lib/types'
+import { quoteSchema, reviewSchema, reviewsPageSchema, firstErrors } from '@/lib/schemas'
+import type { ActionResult, Review } from '@/lib/types'
 import { getOrCreateDeviceId } from '@/server/auth'
 import { BOT_BLOCKED, isBot } from '@/server/bot'
 import { insertQuote, insertReview } from '@/server/mutations'
-import { clientIp, rateLimit, TOO_MANY } from '@/server/rate-limit'
+import { loadProfile } from '@/server/profile'
+import { getReviewsPage } from '@/server/queries'
+import { clientIp, rateLimit, rateLimitLocal, TOO_MANY } from '@/server/rate-limit'
 
 /**
  * Avaliação pública — uma por aparelho (cookie) em cada prestador. Como o cookie é fácil de apagar, há mais duas
@@ -56,4 +58,27 @@ export async function submitQuote(input: unknown): Promise<ActionResult> {
   }
   revalidatePath('/admin')
   return { ok: true }
+}
+
+/**
+ * "Ver mais avaliações" do perfil: devolve a página `page` (a 1 já vem na própria página). Qualquer um pode chamar uma Server
+ * Action direto, então confere se o perfil é público (ou se quem chama é o admin): avaliações de prestador pausado ou
+ * recusado não saem daqui.
+ */
+export async function loadMoreReviews(
+  providerId: unknown,
+  page: unknown,
+): Promise<ActionResult<{ reviews: Review[]; hasMore: boolean }>> {
+  // Leitura de dado público, então o limite é só na memória da instância (sem custo de banco), como o da busca.
+  if (!rateLimitLocal(`reviews:${await clientIp()}`, 120, 60_000)) return { ok: false, message: TOO_MANY }
+  const parsed = reviewsPageSchema.safeParse({ providerId, page })
+  if (!parsed.success) return { ok: false, message: 'Dados inválidos.' }
+  if (!(await loadProfile(parsed.data.providerId))) return { ok: false, message: 'Esse perfil não está disponível.' }
+  try {
+    const r = await getReviewsPage(parsed.data.providerId, parsed.data.page)
+    return { ok: true, data: { reviews: r.items, hasMore: r.hasMore } }
+  } catch (err) {
+    console.error('[loadMoreReviews]', err)
+    return { ok: false, message: 'Não foi possível carregar mais avaliações.' }
+  }
 }

@@ -25,13 +25,17 @@ export function reconcileSearchEcho(
   return { pushed: [...pushed], sync: false }
 }
 
-/** Monta a URL da busca omitindo valores vazios/padrão. */
-export function searchHref(f: SearchFilters): string {
+/**
+ * Monta a URL da busca omitindo valores vazios/padrão. `pagina` fica de fora dos filtros de propósito: qualquer mudança de
+ * filtro volta para a página 1, e só os links do paginador passam a página.
+ */
+export function searchHref(f: SearchFilters, pagina = 1): string {
   const p = new URLSearchParams()
   if (f.q) p.set('q', f.q)
   if (f.categoria) p.set('categoria', f.categoria)
   if (f.cidade) p.set('cidade', f.cidade)
   if (f.ordem !== 'avaliacao') p.set('ordem', f.ordem)
+  if (pagina > 1) p.set('pagina', String(pagina))
   const qs = p.toString()
   return qs ? `/?${qs}` : '/'
 }

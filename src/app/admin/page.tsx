@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { Dashboard } from '@/components/admin/dashboard'
 import { EmptyState } from '@/components/ui/card'
-import { adminTabSchema } from '@/lib/schemas'
+import { adminTabSchema, pageParamSchema } from '@/lib/schemas'
 import { getAdmin, isSecureConnection } from '@/server/auth'
 import { purgeOldQuotes } from '@/server/mutations'
 import { getAdminData } from '@/server/queries'
@@ -24,7 +24,9 @@ export default async function AdminPage({ searchParams }: Props) {
       </EmptyState>
     )
   }
-  const tab = adminTabSchema.parse((await searchParams).aba)
+  const params = await searchParams
+  const tab = adminTabSchema.parse(params.aba)
+  const pagina = pageParamSchema.parse(params.pagina)
   await purgeOldQuotes().catch((err) => console.warn('[quotes] não limpou pedidos antigos', err))
-  return <Dashboard tab={tab} data={await getAdminData()} />
+  return <Dashboard tab={tab} {...await getAdminData(tab, pagina)} />
 }
