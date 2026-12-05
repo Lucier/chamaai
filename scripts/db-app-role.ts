@@ -44,11 +44,19 @@ async function main() {
     if (me[0]!.u === user) throw new Error('APP_DB_USER não pode ser o mesmo usuário que roda as migrações.')
 
     await client.query('begin')
-    const exists = (await client.query('select 1 from pg_roles where rolname = $1', [user])).rowCount! > 0
+    const { rows: current } = await client.query<{ rolsuper: boolean }>(
+      'select rolsuper from pg_roles where rolname = $1',
+      [user],
+    )
+    const exists = current.length > 0
+    // No Postgres 16+ quem só tem CREATEROLE (o dono no Supabase, que não é superusuário) leva "permission denied to alter role"
+    // só por escrever `nosuperuser` num ALTER ROLE, mesmo com o papel já sendo comum. Então a cláusula só entra quando é preciso
+    // rebaixar um papel que está como superusuário (o que só um superusuário consegue, ex.: o Postgres do Docker) e, na criação.
+    const nosuperuser = !exists || current[0]!.rolsuper ? ' nosuperuser' : ''
     // CREATE/ALTER ROLE não aceitam parâmetros; format(%I/%L) do próprio Postgres cita identificador e senha com segurança.
     const { rows } = await client.query<{ sql: string }>(
-      `select format('%s %I login nosuperuser nocreatedb nocreaterole noreplication password %L', $1::text, $2::text, $3::text) as sql`,
-      [exists ? 'alter role' : 'create role', user, password],
+      `select format('%s %I login' || $4::text || ' nocreatedb nocreaterole noreplication password %L', $1::text, $2::text, $3::text) as sql`,
+      [exists ? 'alter role' : 'create role', user, password, nosuperuser],
     )
     await client.query(rows[0]!.sql)
 
