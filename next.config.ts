@@ -7,6 +7,9 @@ const config: NextConfig = {
   // O rastreador de arquivos arrasta o código-fonte de src/server para a imagem; ele já está compilado em .next.
   outputFileTracingExcludes: { '/*': ['./src/**/*'] },
   poweredByHeader: false,
+  // Entra no pacote do navegador no momento do build (não é segredo: só "true" ou "false"). O BotID só funciona dentro
+  // da Vercel, e o cliente dele trava os envios fora dela; veja src/instrumentation-client.ts.
+  env: { BOTID_ENABLED: process.env.VERCEL ? 'true' : 'false' },
   async headers() {
     return [
       {

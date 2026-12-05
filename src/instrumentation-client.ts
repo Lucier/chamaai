@@ -12,11 +12,17 @@ import { initBotId } from 'botid/client/core'
  *
  * Se criar outro envio público, liste-o aqui E chame `isBot()` no servidor: sem a entrada, o BotID acusa "robô" para
  * gente de verdade; sem a chamada, ele não protege nada.
+ *
+ * SÓ NA VERCEL. O script do desafio (`/149e…/c.js`) é servido pela plataforma. Fora dela (Docker, `next start`) ele não
+ * existe, e o `fetch` instrumentado fica pendurado esperando por ele: cadastro, login, avaliação e orçamento travariam
+ * em "Enviando…". `BOTID_ENABLED` é fixado no BUILD pelo next.config.ts (a Vercel define VERCEL durante o build).
  */
-initBotId({
-  protect: [
-    { path: '/api/cadastro', method: 'POST' },
-    { path: '/prestador/*', method: 'POST' },
-    { path: '/admin', method: 'POST' },
-  ],
-})
+if (process.env.BOTID_ENABLED === 'true') {
+  initBotId({
+    protect: [
+      { path: '/api/cadastro', method: 'POST' },
+      { path: '/prestador/*', method: 'POST' },
+      { path: '/admin', method: 'POST' },
+    ],
+  })
+}

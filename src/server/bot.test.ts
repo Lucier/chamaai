@@ -74,6 +74,24 @@ describe('isBot', () => {
   })
 })
 
+describe('BotID no navegador só liga quando o build é da Vercel', () => {
+  // Fora da Vercel o script do desafio não existe e o fetch instrumentado trava: cadastro, login, avaliação e orçamento
+  // ficariam em "Enviando…" (visto num `next start` local). Estes testes travam o desenho que evita isso.
+  it('instrumentation-client.ts só chama initBotId atrás de BOTID_ENABLED', async () => {
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync('src/instrumentation-client.ts', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(src).toMatch(/if \(process\.env\.BOTID_ENABLED === 'true'\) \{\s*initBotId\(/)
+    expect(src.match(/initBotId\(/g)).toHaveLength(1)
+  })
+
+  it('next.config.ts liga BOTID_ENABLED só quando VERCEL existe no build', async () => {
+    const { readFileSync } = await import('node:fs')
+    expect(readFileSync('next.config.ts', 'utf8')).toMatch(
+      /env:\s*\{\s*BOTID_ENABLED:\s*process\.env\.VERCEL \? 'true' : 'false'\s*\}/,
+    )
+  })
+})
+
 describe('envios públicos recusam robôs antes de qualquer trabalho', () => {
   const bot = () => botid.checkBotId.mockResolvedValue({ isBot: true })
 
