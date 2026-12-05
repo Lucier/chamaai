@@ -71,7 +71,8 @@ export function ProfileActions({ provider, canQuote }: Props) {
 
   function onSubmit(e: FormEvent) {
     e.preventDefault()
-    const parsed = quoteSchema.safeParse({ providerId: provider.id, ...form })
+    const input = { providerId: provider.id, ...form }
+    const parsed = quoteSchema.safeParse(input)
     if (!parsed.success) {
       const errs = firstErrors(parsed.error)
       setErrors(errs)
@@ -83,8 +84,10 @@ export function ProfileActions({ provider, canQuote }: Props) {
     // window.open precisa rodar DENTRO do clique/envio (antes de qualquer await), senão o navegador bloqueia o popup.
     window.open(whatsappLink(provider, quoteMessage(provider.name, q)), '_blank', 'noopener')
     // A cópia para o admin é "melhor esforço": se falhar, o cliente já está no WhatsApp.
+    // O servidor valida de novo a entrada CRUA. Não mande `parsed.data`: o schema transforma o telefone vazio em `null`,
+    // que ele próprio recusa ao revalidar, e todo pedido sem telefone (campo opcional) era descartado em silêncio.
     startTransition(async () => {
-      await submitQuote(q).catch((err) => console.warn('Cópia do orçamento não salva:', err))
+      await submitQuote(input).catch((err) => console.warn('Cópia do orçamento não salva:', err))
     })
     setForm(empty)
     setErrors({})
