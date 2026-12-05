@@ -11,6 +11,15 @@ updates:
       # Atualizações pequenas viram um PR só por semana; as grandes (major) vêm separadas, para você revisar.
       minor-and-patch:
         update-types: [minor, patch]
+    # Majors que NÃO devem subir sozinhos (minor e patch deles continuam chegando):
+    #  - @types/node: acompanha o Node do runtime (engines 24.x). Tipos do Node 26 descrevem APIs que o app não tem.
+    #  - typescript: o major 7 quebrou o CI (lint, tipos e testes). Suba à mão, com o ecossistema pronto (eslint, next).
+    # Para voltar a receber esses majors, apague a entrada correspondente.
+    ignore:
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
 
   # As actions do .github/workflows ficam fixadas por commit: o Dependabot é quem sobe as versões.
   - package-ecosystem: github-actions
