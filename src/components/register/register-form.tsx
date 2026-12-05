@@ -251,22 +251,46 @@ export function RegisterForm({ cities }: { cities: string[] }) {
             }
           >
             {photos.length < MAX_PHOTOS && (
-              <label className="block cursor-pointer rounded-xl border-[1.5px] border-dashed border-[#c9d3d6] bg-[#fafbfc] p-5 text-center transition hover:border-primary hover:bg-primary-soft">
-                <input
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  className="sr-only"
-                  onChange={onPhotos}
-                  disabled={compressing}
-                />
-                <strong className="text-primary">
-                  {compressing ? 'Preparando as fotos…' : '📷 Toque para escolher fotos'}
-                </strong>
-                <div className="mt-1 text-[13px] text-muted">
-                  As fotos são reduzidas automaticamente para o app carregar rápido.
+              <div className="flex flex-col gap-3">
+                <label className="block cursor-pointer rounded-xl border-[1.5px] border-dashed border-[#c9d3d6] bg-[#fafbfc] p-5 text-center transition hover:border-primary hover:bg-primary-soft">
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="sr-only"
+                    onChange={onPhotos}
+                    disabled={compressing}
+                  />
+                  <strong className="text-primary">
+                    {compressing ? 'Preparando as fotos…' : '🖼️ Toque para escolher fotos'}
+                  </strong>
+                  <div className="mt-1 text-[13px] text-muted">
+                    As fotos são reduzidas automaticamente para o app carregar rápido.
+                  </div>
+                </label>
+                {/* Só em tela de toque. O seletor de galeria do Android não oferece a câmera, e o `capture` abre direto o app
+                    da câmera (traseira), uma foto por vez; em computador ele é ignorado e repetiria o botão de cima. */}
+                <div className="hidden pointer-coarse:block">
+                  <label
+                    className={buttonClasses({
+                      variant: 'ghost',
+                      block: true,
+                      className:
+                        'cursor-pointer focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary',
+                    })}
+                  >
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      className="sr-only"
+                      onChange={onPhotos}
+                      disabled={compressing}
+                    />
+                    📸 Tirar foto agora
+                  </label>
                 </div>
-              </label>
+              </div>
             )}
             {photos.length > 0 && (
               <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
